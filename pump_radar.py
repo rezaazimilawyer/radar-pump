@@ -40,6 +40,7 @@ MAX_COINGECKO_PAGES = 12     # بررسی همهٔ صفحات KCEX (هر صفح�
 CG_PAGE_DELAY = 3.0          # مکث بین صفحه‌های CoinGecko
 CG_MAX_RETRIES = 3           # تعداد تلاش مجدد در صورت دریافت 429
 
+MIN_KCEX_VOL_24H = 200_000   # حداقل ۲۰۰ هزار دلار حجم ۲۴ ساعته در KCEX
 MAX_PRICE_DIFF = 0.25        # حداکثر ۲۵٪ اختلاف قیمت بین DEX و KCEX
 MIN_VOL_5M = 1_500           # حداقل ۱.۵ هزار دلار حجم در ۵ دقیقه
 MIN_VOL_SPIKE = 1.8          # حداقل ۱.۸ برابر میانگین ۵ دقیقه‌ایِ ۱ ساعت اخیر
@@ -114,8 +115,8 @@ def fetch_kcex_tokens():
     if cached:
         return cached
 
-    cg_key = os.environ.get("COINGECKO_API_KEY", "").strip()
-    extra_headers = {"x-cg-demo-api-key": cg_key} if cg_key else None
+    cg_api_key = os.environ.get("COINGECKO_API_KEY", "").strip()
+    extra_headers = {"x-cg-demo-api-key": cg_api_key} if cg_api_key else None
 
     tokens = {}  # symbol -> {"price": float, "vol_24h": float}
     for page in range(1, MAX_COINGECKO_PAGES + 1):
@@ -190,6 +191,7 @@ def get_gemini_note(t: dict):
     prompt = (
         f"ارز {t['symbol']} روی شبکه {t['chain']} در ۵ دقیقه اخیر +{t['change_5m']:.1f}% رشد داشته، "
         f"حجم ۵ دقیقه ${t['vol_5m']:,.0f} (جهش {t['spike']:.1f}x)، "
+        f"حجم ۲۴ ساعته KCEX برابر ${t['kcex_vol_24h']:,.0f}، "
         f"نسبت خرید {t['buy_ratio']:.0f}% ({t['buys_5m']} خرید / {t['sells_5m']} فروش)، "
         f"نقدینگی ${t['liquidity']:,.0f} و مارکت‌کپ ${t['mcap']:,.0f}. "
         f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، کیفیت این جهش و ریسک اصلی آن را بگو."
@@ -253,6 +255,7 @@ def main():
     print(f"[INFO] تعداد کل ارزهای KCEX برای بررسی: {len(kcex_tokens)}")
 
     stats = {
+        "low_kcex_vol_24h": 0,
         "no_dex_pair": 0,
         "wrong_chain_or_symbol": 0,
         "price_diff": 0,
@@ -267,6 +270,11 @@ def main():
     candidates = []
 
     for sym, info in kcex_tokens.items():
+        kcex_vol_24h = float(info.get("vol_24h") or 0)
+        if kcex_vol_24h < MIN_KCEX_VOL_24H:
+            stats["low_kcex_vol_24h"] += 1
+            continue
+
         kcex_price = info["price"]
         pairs = fetch_dex_pairs(sym)
         time.sleep(0.22)  # رعایت محدودیت DexScreener برای جلوگیری از 429
@@ -358,6 +366,7 @@ def main():
             "chain": (best_pair.get("chainId") or "").lower(),
             "address": best_pair.get("baseToken", {}).get("address") or "",
             "price": float(best_pair.get("priceUsd") or kcex_price),
+            "kcex_vol_24h": kcex_vol_24h,
             "vol_5m": vol_5m,
             "spike": spike,
             "change_5m": change_5m,
@@ -391,6 +400,7 @@ def main():
             f"🪙 <b>{t['symbol']}</b> ({t['chain'].upper()}) | امتیاز: <b>{t['score']}/100</b>\n"
             f"💵 قیمت: <b>${t['price']:.6g}</b> (۵ دقیقه: <b>+{t['change_5m']:.1f}%</b>)\n"
             f"🔥 حجم ۵ دقیقه: <b>${t['vol_5m']:,.0f}</b> (جهش <b>{t['spike']:.1f}x</b>)\n"
+            f"📈 حجم ۲۴ساعته KCEX: <b>${t['kcex_vol_24h']:,.0f}</b>\n"
             f"🟢/🔴 خرید و فروش ۵ دقیقه: <b>{t['buys_5m']} / {t['sells_5m']}</b> ({t['buy_ratio']:.0f}% خرید)\n"
             f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b>\n"
             f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
