@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی تمام ارزهای صرافی KCEX (نسخه سخت‌گیرانه‌تر)
+pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی تمام ارزهای صرافی KCEX (نسخه متعادل)
 """
 
 import os
@@ -12,21 +12,21 @@ import urllib.error
 import urllib.parse
 from datetime import datetime, timezone
 
-# ================== تنظیمات فیلتر (سخت‌گیرانه‌تر) ==================
+# ================== تنظیمات فیلتر (متعادل) ==================
 CHAINS = {"solana", "base", "bsc", "ethereum", "arbitrum", "avalanche", "optimism", "polygon"}
 IGNORE_SYMBOLS = {"USDT", "USDC", "DAI", "FDUSD", "TUSD", "USDE", "BUSD", "BTC", "ETH"}
 
 MAX_COINGECKO_PAGES = 15    # بررسی همهٔ صفحات KCEX (هر صفحه تا ۱۰۰ ارز)
 MAX_PRICE_DIFF = 0.25       # حداکثر ۲۵٪ اختلاف قیمت بین DEX و KCEX (برای حذف توکن‌های هم‌اسم/فیک)
-MIN_VOL_5M = 5000           # حداقل حجم معاملات ۵ دقیقه (۵ هزار دلار)
-MIN_VOL_SPIKE = 2.0         # حجم ۵ دقیقه حداقل ۲ برابر میانگین ۵ دقیقه‌ای ۱ ساعت اخیر
-MIN_PRICE_CHANGE_5M = 1.5   # حداقل ۱.۵٪ رشد قیمت در ۵ دقیقه
-MIN_BUY_RATIO_5M = 0.60     # حداقل ۶۰٪ معاملات ۵ دقیقه خرید باشد
-MIN_BUYS_5M = 10            # حداقل ۱۰ خرید در ۵ دقیقه
-MIN_TXNS_5M = 12            # حداقل ۱۲ تراکنش کل در ۵ دقیقه
-MIN_LIQUIDITY = 50000       # حداقل ۵۰ هزار دلار نقدینگی (حذف تله‌های نقدینگی)
+MIN_VOL_5M = 3000           # حداقل حجم معاملات ۵ دقیقه (۳ هزار دلار)
+MIN_VOL_SPIKE = 1.6         # حجم ۵ دقیقه حداقل ۱.۶ برابر میانگین ۵ دقیقه‌ای ۱ ساعت اخیر
+MIN_PRICE_CHANGE_5M = 1.0   # حداقل ۱٪ رشد قیمت در ۵ دقیقه
+MIN_BUY_RATIO_5M = 0.58     # حداقل ۵۸٪ معاملات ۵ دقیقه خرید باشد
+MIN_BUYS_5M = 7             # حداقل ۷ خرید در ۵ دقیقه
+MIN_TXNS_5M = 10            # حداقل ۱۰ تراکنش کل در ۵ دقیقه
+MIN_LIQUIDITY = 30000       # حداقل ۳۰ هزار دلار نقدینگی (حذف تله‌های نقدینگی)
 
-MIN_SCORE = 6.0             # حداقل امتیاز از ۱۰ (فقط سیگنال‌های باکیفیت)
+MIN_SCORE = 5.0             # حداقل امتیاز از ۱۰
 MAX_ALERTS_PER_RUN = 5      # حداکثر تعداد پیام در هر اجرا
 # ================================================================
 
@@ -47,7 +47,7 @@ _GEMINI_CANDIDATES = None
 def http_get_json(url, timeout=15):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/4.4)"}
+        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/4.5)"}
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -119,7 +119,9 @@ def score_badge(score):
         return "⚡ خیلی قوی"
     if score >= 7.0:
         return "🔥 قوی"
-    return "✅ خوب"
+    if score >= 6.0:
+        return "✅ خوب"
+    return "⚠️ متوسط"
 
 
 def security_link(chain, address):
