@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی ارزهای صرافی KCEX
+pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی تمام ارزهای صرافی KCEX
 """
 
 import os
@@ -16,15 +16,15 @@ from datetime import datetime, timezone
 CHAINS = {"solana", "base", "bsc", "ethereum", "arbitrum", "avalanche", "optimism", "polygon"}
 IGNORE_SYMBOLS = {"USDT", "USDC", "DAI", "FDUSD", "TUSD", "USDE", "BUSD", "BTC", "ETH"}
 
-TOP_KCEX_COINS = 40         # تعداد ارزهای فعال KCEX که در هر اجرا بررسی می‌شوند
-MIN_VOL_5M = 3000           # حداقل حجم معاملات ۵ دقیقه (دلار)
-MIN_VOL_SPIKE = 1.8         # حجم ۵ دقیقه حداقل ۱.۸ برابر میانگین ۵ دقیقه‌ای ۱ ساعت اخیر
-MIN_PRICE_CHANGE_5M = 2.0   # حداقل رشد قیمت در ۵ دقیقه (درصد)
-MIN_BUY_RATIO_5M = 0.55     # حداقل ۵۵٪ معاملات ۵ دقیقه خرید باشد
-MIN_BUYS_5M = 10            # حداقل تعداد خرید در ۵ دقیقه
-MIN_LIQUIDITY = 20000       # حداقل نقدینگی (دلار)
+MAX_COINGECKO_PAGES = 15    # بررسی همهٔ صفحات KCEX (هر صفحه تا ۱۰۰ ارز)
+MIN_VOL_5M = 1000           # حداقل حجم معاملات ۵ دقیقه (دلار)
+MIN_VOL_SPIKE = 1.3         # حجم ۵ دقیقه حداقل ۱.۳ برابر میانگین ۵ دقیقه‌ای ۱ ساعت اخیر
+MIN_PRICE_CHANGE_5M = 0.5   # حداقل رشد قیمت در ۵ دقیقه (درصد)
+MIN_BUY_RATIO_5M = 0.50     # حداقل ۵۰٪ معاملات ۵ دقیقه خرید باشد
+MIN_BUYS_5M = 5             # حداقل تعداد خرید در ۵ دقیقه
+MIN_LIQUIDITY = 10000       # حداقل نقدینگی (دلار)
 
-MIN_SCORE = 5.0             # حداقل امتیاز از ۱۰
+MIN_SCORE = 3.0             # حداقل امتیاز از ۱۰
 MAX_ALERTS_PER_RUN = 5      # حداکثر تعداد پیام در هر اجرا
 # ================================================================
 
@@ -42,17 +42,17 @@ GEMINI_API_KEY = (
 def http_get_json(url, timeout=15):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/4.0)"}
+        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/4.1)"}
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def fetch_top_kcex_symbols():
-    """دریافت فعال‌ترین ارزهای لیست‌شده در صرافی KCEX از CoinGecko"""
+def fetch_all_kcex_symbols():
+    """دریافت تمام ارزهای USDT لیست‌شده در صرافی KCEX از CoinGecko"""
     symbols = []
     seen = set()
-    for page in (1, 2):
+    for page in range(1, MAX_COINGECKO_PAGES + 1):
         url = f"https://api.coingecko.com/api/v3/exchanges/kcex/tickers?page={page}"
         try:
             data = http_get_json(url)
@@ -66,11 +66,9 @@ def fetch_top_kcex_symbols():
                     continue
                 seen.add(base)
                 symbols.append(base)
-                if len(symbols) >= TOP_KCEX_COINS:
-                    return symbols
-            time.sleep(1.0)
+            time.sleep(1.5)
         except Exception as e:
-            print(f"[WARN] خطا در دریافت صفحه {page} از KCEX: {e}")
+            print(f"[WARN] توقف در صفحه {page} از KCEX: {e}")
             break
     return symbols
 
@@ -211,9 +209,9 @@ def send_telegram(text):
 
 
 def main():
-    print(f"[{datetime.now(timezone.utc).isoformat()}] شروع اسکن ۵ دقیقه‌ای ارزهای KCEX...")
-    symbols = fetch_top_kcex_symbols()
-    print(f"[INFO] تعداد ارزهای فعال KCEX برای بررسی: {len(symbols)}")
+    print(f"[{datetime.now(timezone.utc).isoformat()}] شروع اسکن ۵ دقیقه‌ای تمام ارزهای KCEX...")
+    symbols = fetch_all_kcex_symbols()
+    print(f"[INFO] تعداد کل ارزهای KCEX برای بررسی: {len(symbols)}")
 
     pumps = []
     for sym in symbols:
@@ -223,7 +221,7 @@ def main():
         item = evaluate_pair(pair, sym)
         if item:
             pumps.append(item)
-        time.sleep(0.15)
+        time.sleep(0.22)
 
     pumps.sort(key=lambda x: (x["score"], x["vol_5m"]), reverse=True)
     pumps = pumps[:MAX_ALERTS_PER_RUN]
