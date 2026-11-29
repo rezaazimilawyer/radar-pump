@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی تمام ارزهای صرافی KCEX (نسخه متعادل + مدیریت 429 + آمار فیلتر)
+pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی تمام ارزهای صرافی KCEX
 """
 
 import os
@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 from datetime import datetime, timezone
 
-# ================== تنظیمات فیلتر (متعادل) ==================
+# ================== تنظیمات فیلتر (تنظیم‌شده بر اساس آمار KCEX) ==================
 DEFAULT_CHAINS = {
     "solana", "base", "bsc", "ethereum",
     "arbitrum", "avalanche", "optimism", "polygon"
@@ -33,22 +33,22 @@ IGNORE_SYMBOLS = {
 }
 
 MAX_COINGECKO_PAGES = 12     # بررسی همهٔ صفحات KCEX (هر صفحه تا ۱۰۰ ارز)
-CG_PAGE_DELAY = 3.0          # مکث بین صفحه‌های CoinGecko برای جلوگیری از 429
+CG_PAGE_DELAY = 3.0          # مکث بین صفحه‌های CoinGecko
 CG_MAX_RETRIES = 3           # تعداد تلاش مجدد در صورت دریافت 429
 
 MAX_PRICE_DIFF = 0.25        # حداکثر ۲۵٪ اختلاف قیمت بین DEX و KCEX
-MIN_VOL_5M = 5_000           # حداقل ۵ هزار دلار حجم در ۵ دقیقه
-MIN_VOL_SPIKE = 2.5          # حداقل ۲.۵ برابر میانگین ۵ دقیقه‌ایِ ۱ ساعت اخیر
-MIN_CHANGE_5M = 2.0          # حداقل +۲٪ رشد قیمت در ۵ دقیقه
+MIN_VOL_5M = 1_500           # حداقل ۱.۵ هزار دلار حجم در ۵ دقیقه
+MIN_VOL_SPIKE = 1.8          # حداقل ۱.۸ برابر میانگین ۵ دقیقه‌ایِ ۱ ساعت اخیر
+MIN_CHANGE_5M = 1.2          # حداقل +۱.۲٪ رشد قیمت در ۵ دقیقه
 MAX_CHANGE_5M = 60.0         # حداکثر +۶۰٪ (جلوگیری از ورود روی قلهٔ پامپ)
-MIN_BUY_RATIO = 55.0         # حداقل ۵۵٪ معاملات ۵ دقیقه خرید باشد
-MIN_TXNS_5M = 10             # حداقل ۱۰ معامله در ۵ دقیقه
+MIN_BUY_RATIO = 53.0         # حداقل ۵۳٪ معاملات ۵ دقیقه خرید باشد
+MIN_TXNS_5M = 6              # حداقل ۶ معامله در ۵ دقیقه
 MIN_LIQUIDITY = 20_000       # حداقل ۲۰ هزار دلار نقدینگی
 MIN_MCAP = 100_000           # حداقل ۱۰۰ هزار دلار مارکت‌کپ
 MAX_MCAP = 500_000_000       # حداکثر ۵۰۰ میلیون دلار مارکت‌کپ
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; PumpRadar/2.0)",
+    "User-Agent": "Mozilla/5.0 (compatible; PumpRadar/2.1)",
     "Accept": "application/json",
 }
 
@@ -130,15 +130,10 @@ def fetch_dex_pairs(symbol: str):
 def score_candidate(vol_5m, spike, change_5m, buy_ratio, liquidity):
     """محاسبه امتیاز ۰ تا ۱۰۰"""
     score = 0.0
-    # جهش حجم (تا ۳۰ امتیاز)
-    score += min(30.0, (spike / 8.0) * 30.0)
-    # حجم ۵ دقیقه‌ای (تا ۲۵ امتیاز)
-    score += min(25.0, (vol_5m / 50_000.0) * 25.0)
-    # رشد قیمت ۵ دقیقه (تا ۲۰ امتیاز)
-    score += min(20.0, (change_5m / 15.0) * 20.0)
-    # نسبت خرید (تا ۱۵ امتیاز)
+    score += min(30.0, (spike / 6.0) * 30.0)
+    score += min(25.0, (vol_5m / 30_000.0) * 25.0)
+    score += min(20.0, (change_5m / 12.0) * 20.0)
     score += min(15.0, max(0.0, (buy_ratio - 50.0) / 35.0) * 15.0)
-    # نقدینگی (تا ۱۰ امتیاز)
     score += min(10.0, (liquidity / 200_000.0) * 10.0)
     return round(min(100.0, score), 1)
 
@@ -223,11 +218,12 @@ def main():
     for sym, info in kcex_tokens.items():
         kcex_price = info["price"]
         pairs = fetch_dex_pairs(sym)
+        time.sleep(0.22)  # رعایت محدودیت DexScreener برای جلوگیری از 429
+
         if not pairs:
             stats["no_dex_pair"] += 1
             continue
 
-        # انتخاب بهترین جفت‌ارز منطبق با نماد، شبکه و قیمت KCEX
         best_pair = None
         best_liq = -1.0
         saw_chain_match = False
@@ -322,7 +318,6 @@ def main():
             "score": score,
             "url": best_pair.get("url") or "",
         })
-        time.sleep(0.15)
 
     candidates.sort(key=lambda x: x["score"], reverse=True)
     top_list = candidates[: args.top]
