@@ -1,51 +1,76 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pump_radar.py — رادار پیشرفته پامپ (Solana + Base + BSC)
-ویژگی‌ها: تشخیص جهش حجم ۵ دقیقه‌ای، فیلتر ایمنی نقدینگی و سن توکن، امتیازدهی (Pump Score)، لینک RugCheck/TokenSniffer و تحلیل اختیاری Gemini
+pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای (فقط ارزهای لیست‌شده در KCEX)
 """
 
 import os
 import json
 import time
 import urllib.request
+import urllib.error
 from datetime import datetime, timezone
 
 # ================== تنظیمات فیلتر (قابل تغییر) ==================
 CHAINS = ["solana", "base", "bsc"]  # شبکه‌های تحت نظر
 
-MIN_VOL_5M = 5000           # حداقل حجم معاملات در ۵ دقیقه (دلار)
+MIN_VOL_5M = 10000           # حداقل حجم معاملات در ۵ دقیقه (دلار)
 MIN_VOL_SPIKE = 2.5         # حجم ۵ دقیقه حداقل چند برابر میانگین ۵ دقیقه‌ای ۱ ساعت اخیر باشد
 MIN_PRICE_CHANGE_5M = 5.0   # حداقل درصد رشد قیمت در ۵ دقیقه
 MIN_BUY_RATIO_5M = 0.60     # حداقل نسبت خرید به کل معاملات ۵ دقیقه (۶۰٪)
 MIN_BUYS_5M = 15            # حداقل تعداد تراکنش خرید در ۵ دقیقه
 
 MIN_LIQUIDITY = 10000       # حداقل نقدینگی (دلار)
-MIN_LIQ_TO_MCAP = 0.10      # نقدینگی حداقل ۱۰٪ مارکت‌کپ باشد
+MIN_LIQ_TO_MCAP = 0.05      # نقدینگی حداقل ۵٪ مارکت‌کپ باشد
 MIN_MCAP = 20000            # حداقل مارکت‌کپ (دلار)
-MAX_MCAP = 5000000          # حداکثر مارکت‌کپ (دلار)
-MIN_PAIR_AGE_MIN = 15       # حداقل سن جفت‌ارز به دقیقه (برای حذف تله‌های ثانیه‌ای)
+MAX_MCAP = 500000000        # حداکثر مارکت‌کپ (برای پوشش ارزهای لیست‌شده در KCEX)
+MIN_PAIR_AGE_MIN = 15       # حداقل سن جفت‌ارز به دقیقه
 
-MIN_SCORE = 6.0             # حداقل امتیاز از ۱۰ برای ارسال هشدار
+MIN_SCORE = 5.5             # حداقل امتیاز از ۱۰ برای ارسال هشدار
 MAX_ALERTS_PER_RUN = 5      # حداکثر تعداد پیام در هر اجرا
+KCEX_PAGES = 5              # تعداد صفحات دریافتی از لیست ارزهای KCEX در CoinGecko (هر صفحه ۱۰۰ ارز)
 # ================================================================
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
 CHAT_ID = os.environ.get("CHAT_ID", "").strip()
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_API_KEY = (
+    os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
+).strip()
 
 
 def http_get_json(url, timeout=15):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/2.0)"}
+        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/3.0)"}
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def fetch_kcex_symbols():
+    """دریافت لیست نماد ارزهای موجود در صرافی KCEX از طریق CoinGecko"""
+    symbols = set()
+    for page in range(1, KCEX_PAGES + 1):
+        url = f"https://api.coingecko.com/api/v3/exchanges/kcex/tickers?page={page}"
+        try:
+            data = http_get_json(url)
+            tickers = data.get("tickers") or []
+            if not tickers:
+                break
+            for t in tickers:
+                base = (t.get("base") or "").strip().upper()
+                if base:
+                    symbols.add(base)
+            time.sleep(1.2)  # جلوگیری از محدودیت نرخ CoinGecko
+        except Exception as e:
+            print(f"[WARN] خطا در دریافت صفحه {page} از KCEX: {e}")
+            break
+    print(f"[INFO] تعداد ارزهای یافت‌شده در KCEX: {len(symbols)}")
+    return symbols
+
+
 def fetch_candidate_tokens():
-    """دریافت توکن‌های بوست‌شده و جدید برای همهٔ شبکه‌های انتخابی"""
+    """دریافت توکن‌های بوست‌شده و جدید برای شبکه‌های انتخابی"""
     by_chain = {c: [] for c in CHAINS}
     seen = {c: set() for c in CHAINS}
 
@@ -71,7 +96,6 @@ def fetch_candidate_tokens():
 
 
 def fetch_pairs_for_chain(chain, addresses):
-    """دریافت اطلاعات کامل جفت‌ارزهای یک شبکه در دسته‌های ۳۰تایی"""
     pairs = []
     for i in range(0, len(addresses), 30):
         chunk = ",".join(addresses[i:i + 30])
@@ -86,17 +110,11 @@ def fetch_pairs_for_chain(chain, addresses):
 
 
 def calc_pump_score(vol_5m, spike_ratio, buy_ratio, change_5m, liq_ratio):
-    """محاسبه امتیاز قدرت پامپ از ۱ تا ۱۰"""
     score = 0.0
-    # جهش حجم (تا ۳ امتیاز)
     score += min(3.0, (spike_ratio / 5.0) * 3.0)
-    # حجم دلاری ۵ دقیقه (تا ۲.۵ امتیاز)
     score += min(2.5, (vol_5m / 25000.0) * 2.5)
-    # نسبت خرید به فروش (تا ۲ امتیاز)
     score += min(2.0, max(0.0, (buy_ratio - 0.5) / 0.35) * 2.0)
-    # رشد قیمت ۵ دقیقه (تا ۱.۵ امتیاز)
     score += min(1.5, (change_5m / 20.0) * 1.5)
-    # سلامت نقدینگی (تا ۱ امتیاز)
     score += min(1.0, (liq_ratio / 0.25) * 1.0)
     return round(min(10.0, score), 1)
 
@@ -115,14 +133,18 @@ def security_link(chain, address):
     return f"https://tokensniffer.com/token/{chain}/{address}", "TokenSniffer"
 
 
-def filter_and_score(pairs):
-    """فیلتر کردن و امتیازدهی به ارزهای واجد شرایط"""
+def filter_and_score(pairs, kcex_symbols):
     now_ms = int(time.time() * 1000)
     best_by_token = {}
 
     for p in pairs:
         chain = p.get("chainId", "")
         if chain not in CHAINS:
+            continue
+
+        symbol = ((p.get("baseToken") or {}).get("symbol") or "").strip().upper()
+        # فقط ارزهایی که در صرافی KCEX لیست شده‌اند
+        if kcex_symbols and symbol not in kcex_symbols:
             continue
 
         vol = p.get("volume") or {}
@@ -145,10 +167,7 @@ def filter_and_score(pairs):
         created_at = p.get("pairCreatedAt")
         age_min = ((now_ms - int(created_at)) / 60000.0) if created_at else 9999
 
-        # اعمال فیلترها
-        if vol_5m < MIN_VOL_5M:
-            continue
-        if spike_ratio < MIN_VOL_SPIKE:
+        if vol_5m < MIN_VOL_5M or spike_ratio < MIN_VOL_SPIKE:
             continue
         if change_5m < MIN_PRICE_CHANGE_5M:
             continue
@@ -156,9 +175,7 @@ def filter_and_score(pairs):
             continue
         if liquidity < MIN_LIQUIDITY or liq_ratio < MIN_LIQ_TO_MCAP:
             continue
-        if mcap < MIN_MCAP or mcap > MAX_MCAP:
-            continue
-        if age_min < MIN_PAIR_AGE_MIN:
+        if mcap < MIN_MCAP or mcap > MAX_MCAP or age_min < MIN_PAIR_AGE_MIN:
             continue
 
         score = calc_pump_score(vol_5m, spike_ratio, buy_ratio, change_5m, liq_ratio)
@@ -174,7 +191,7 @@ def filter_and_score(pairs):
             best_by_token[key] = {
                 "chain": chain,
                 "name": (p.get("baseToken") or {}).get("name", "Unknown"),
-                "symbol": (p.get("baseToken") or {}).get("symbol", "???"),
+                "symbol": symbol,
                 "address": token_addr,
                 "price": p.get("priceUsd", "0"),
                 "vol_5m": vol_5m,
@@ -186,7 +203,6 @@ def filter_and_score(pairs):
                 "liquidity": liquidity,
                 "liq_pct": liq_ratio * 100,
                 "mcap": mcap,
-                "age_min": int(age_min),
                 "score": score,
                 "url": p.get("url", f"https://dexscreener.com/{chain}/{token_addr}"),
             }
@@ -200,30 +216,38 @@ def filter_and_score(pairs):
 
 
 def get_gemini_note(token):
-    """تحلیل کوتاه فارسی با Gemini (اختیاری)"""
+    """تحلیل کوتاه فارسی با Gemini (با پشتیبان مدل و گزارش دقیق خطا)"""
     if not GEMINI_API_KEY:
+        print("[WARN] GEMINI_API_KEY خالی است (در GitHub Secrets یا فایل Workflow تنظیم نشده).")
         return ""
+
     prompt = (
-        f"یک تحلیل بسیار کوتاه ۲ خطی فارسی درباره ریسک و مومنتوم این توکن ({token['chain']}) بنویس:\n"
-        f"نماد: {token['symbol']} | امتیاز: {token['score']}/10 | حجم ۵ دقیقه: ${token['vol_5m']:,.0f} "
-        f"(جهش {token['spike_ratio']:.1f}x) | تغییر ۵ دقیقه: {token['change_5m']:+.1f}% | "
-        f"خرید/فروش: {token['buys_5m']}/{token['sells_5m']} | نقدینگی: ${token['liquidity']:,.0f} | مارکت‌کپ: ${token['mcap']:,.0f}"
+        f"یک تحلیل بسیار کوتاه ۲ خطی فارسی درباره ریسک و مومنتوم این ارز لیست‌شده در KCEX بنویس:\n"
+        f"نماد: {token['symbol']} ({token['chain']}) | امتیاز: {token['score']}/10 | "
+        f"حجم ۵ دقیقه: ${token['vol_5m']:,.0f} (جهش {token['spike_ratio']:.1f}x) | "
+        f"تغییر ۵ دقیقه: {token['change_5m']:+.1f}% | خرید/فروش: {token['buys_5m']}/{token['sells_5m']} | "
+        f"نقدینگی: ${token['liquidity']:,.0f} | مارکت‌کپ: ${token['mcap']:,.0f}"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}"
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception as e:
-        print(f"[WARN] خطا در Gemini: {e}")
-        return ""
+
+    for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="ignore")[:300]
+            print(f"[WARN] خطای HTTP از {model}: {e.code} - {body}")
+        except Exception as e:
+            print(f"[WARN] خطا در اتصال به {model}: {e}")
+    return ""
 
 
 def send_telegram(text):
     if not TELEGRAM_TOKEN or not CHAT_ID:
-        print("[INFO] TELEGRAM_TOKEN یا CHAT_ID تنظیم نشده است. خروجی فقط در لاگ چاپ می‌شود:\n")
+        print("[INFO] TELEGRAM_TOKEN یا CHAT_ID تنظیم نشده است:\n")
         print(text)
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -239,23 +263,29 @@ def send_telegram(text):
 
 
 def main():
-    print(f"[{datetime.now(timezone.utc).isoformat()}] شروع اسکن ۵ دقیقه‌ای ({', '.join(CHAINS)})...")
+    print(f"[{datetime.now(timezone.utc).isoformat()}] شروع اسکن ۵ دقیقه‌ای (فیلتر KCEX)...")
+    kcex_symbols = fetch_kcex_symbols()
+    if not kcex_symbols:
+        print("[ERR] دریافت لیست ارزهای KCEX ناموفق بود؛ اجرا متوقف شد.")
+        return
+
     candidates = fetch_candidate_tokens()
     all_pairs = []
     for chain, addrs in candidates.items():
         if addrs:
             all_pairs.extend(fetch_pairs_for_chain(chain, addrs))
 
-    pumps = filter_and_score(all_pairs)
-    print(f"تعداد ارزهای واجد شرایط: {len(pumps)}")
+    pumps = filter_and_score(all_pairs, kcex_symbols)
+    print(f"تعداد ارزهای واجد شرایط در KCEX: {len(pumps)}")
 
     for t in pumps:
         ai_note = get_gemini_note(t)
         sec_url, sec_name = security_link(t["chain"], t["address"])
+        kcex_url = f"https://www.kcex.com/exchange/{t['symbol']}_USDT"
         badge = score_badge(t["score"])
 
         msg = (
-            f"🚀 <b>هشدار جهش حجم ۵ دقیقه‌ای ({t['chain'].upper()})</b>\n"
+            f"🚀 <b>هشدار جهش حجم ۵ دقیقه‌ای (KCEX | {t['chain'].upper()})</b>\n"
             f"⭐ امتیاز: <b>{t['score']}/10</b> ({badge})\n\n"
             f"🪙 <b>{t['name']} ({t['symbol']})</b>\n"
             f"💵 قیمت: <code>${t['price']}</code>\n"
@@ -265,7 +295,7 @@ def main():
             f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b> ({t['liq_pct']:.0f}% مارکت‌کپ)\n"
             f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
             f"📋 آدرس:\n<code>{t['address']}</code>\n"
-            f"🔗 <a href=\"{t['url']}\">DexScreener</a> | 🛡️ <a href=\"{sec_url}\">{sec_name}</a>"
+            f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a> | 🔗 <a href=\"{t['url']}\">DexScreener</a> | 🛡️ <a href=\"{sec_url}\">{sec_name}</a>"
         )
         if ai_note:
             msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
