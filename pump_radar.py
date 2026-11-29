@@ -7,6 +7,7 @@ pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی �
 import os
 import json
 import time
+import html
 import argparse
 import urllib.request
 import urllib.error
@@ -32,6 +33,9 @@ IGNORE_SYMBOLS = {
     "BTC", "ETH", "WBTC", "WETH", "STETH", "SOL", "BNB"
 }
 
+KCEX_CACHE_FILE = "kcex_cache.json"
+KCEX_CACHE_TTL = 6 * 3600    # اعتبار کش: ۶ ساعت
+
 MAX_COINGECKO_PAGES = 12     # بررسی همهٔ صفحات KCEX (هر صفحه تا ۱۰۰ ارز)
 CG_PAGE_DELAY = 3.0          # مکث بین صفحه‌های CoinGecko
 CG_MAX_RETRIES = 3           # تعداد تلاش مجدد در صورت دریافت 429
@@ -48,15 +52,18 @@ MIN_MCAP = 100_000           # حداقل ۱۰۰ هزار دلار مارکت‌
 MAX_MCAP = 500_000_000       # حداکثر ۵۰۰ میلیون دلار مارکت‌کپ
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; PumpRadar/2.1)",
+    "User-Agent": "Mozilla/5.0 (compatible; PumpRadar/2.2)",
     "Accept": "application/json",
 }
 
 
-def http_get_json(url: str, timeout: int = 15, retries: int = 1, backoff: float = 10.0):
+def http_get_json(url: str, timeout: int = 15, retries: int = 1, backoff: float = 10.0, extra_headers=None):
+    headers = dict(HEADERS)
+    if extra_headers:
+        headers.update(extra_headers)
     last_err = None
     for attempt in range(1, retries + 1):
-        req = urllib.request.Request(url, headers=HEADERS)
+        req = urllib.request.Request(url, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -77,13 +84,46 @@ def http_get_json(url: str, timeout: int = 15, retries: int = 1, backoff: float 
     raise last_err
 
 
+def load_kcex_cache():
+    if not os.path.exists(KCEX_CACHE_FILE):
+        return None
+    try:
+        with open(KCEX_CACHE_FILE, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        ts = float(payload.get("ts") or 0)
+        tokens = payload.get("tokens") or {}
+        if tokens and (time.time() - ts) < KCEX_CACHE_TTL:
+            print(f"[INFO] لیست KCEX از کش خوانده شد ({len(tokens)} ارز).")
+            return tokens
+    except Exception as e:
+        print(f"[WARN] خطا در خواندن کش KCEX: {e}")
+    return None
+
+
+def save_kcex_cache(tokens: dict):
+    try:
+        with open(KCEX_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"ts": time.time(), "tokens": tokens}, f)
+    except Exception as e:
+        print(f"[WARN] خطا در ذخیره کش KCEX: {e}")
+
+
 def fetch_kcex_tokens():
-    """دریافت لیست تمام ارزهای جفت USDT در KCEX از CoinGecko با مدیریت 429"""
+    """دریافت لیست تمام ارزهای جفت USDT در KCEX از کش یا CoinGecko"""
+    cached = load_kcex_cache()
+    if cached:
+        return cached
+
+    cg_key = os.environ.get("COINGECKO_API_KEY", "").strip()
+    extra_headers = {"x-cg-demo-api-key": cg_key} if cg_key else None
+
     tokens = {}  # symbol -> {"price": float, "vol_24h": float}
     for page in range(1, MAX_COINGECKO_PAGES + 1):
         url = f"https://api.coingecko.com/api/v3/exchanges/kcex/tickers?page={page}"
         try:
-            data = http_get_json(url, timeout=20, retries=CG_MAX_RETRIES, backoff=15.0)
+            data = http_get_json(
+                url, timeout=20, retries=CG_MAX_RETRIES, backoff=15.0, extra_headers=extra_headers
+            )
         except Exception as e:
             print(f"[WARN] توقف در صفحه {page} از KCEX: {e}")
             break
@@ -113,6 +153,8 @@ def fetch_kcex_tokens():
             break
         time.sleep(CG_PAGE_DELAY)
 
+    if tokens:
+        save_kcex_cache(tokens)
     return tokens
 
 
@@ -142,7 +184,9 @@ def get_gemini_note(t: dict):
     """تحلیل کوتاه فارسی با Gemini در صورت وجود GEMINI_API_KEY"""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
+        print("[WARN] GEMINI_API_KEY تنظیم نشده است.")
         return ""
+
     prompt = (
         f"ارز {t['symbol']} روی شبکه {t['chain']} در ۵ دقیقه اخیر +{t['change_5m']:.1f}% رشد داشته، "
         f"حجم ۵ دقیقه ${t['vol_5m']:,.0f} (جهش {t['spike']:.1f}x)، "
@@ -150,20 +194,27 @@ def get_gemini_note(t: dict):
         f"نقدینگی ${t['liquidity']:,.0f} و مارکت‌کپ ${t['mcap']:,.0f}. "
         f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، کیفیت این جهش و ریسک اصلی آن را بگو."
     )
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.0-flash:generateContent?key={urllib.parse.quote(api_key)}"
-    )
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            res = json.loads(resp.read().decode("utf-8"))
-            return res["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception:
-        return ""
+
+    for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={urllib.parse.quote(api_key)}"
+        )
+        req = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                res = json.loads(resp.read().decode("utf-8"))
+                text = res["candidates"][0]["content"]["parts"][0]["text"].strip()
+                return html.escape(text)
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")[:300]
+            print(f"[WARN] خطای Gemini ({model}) کد {e.code}: {err_body}")
+        except Exception as e:
+            print(f"[WARN] خطای Gemini ({model}): {e}")
+    return ""
 
 
 def send_telegram(text: str):
