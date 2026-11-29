@@ -39,13 +39,14 @@ GEMINI_API_KEY = (
     os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
 ).strip()
 
-_CACHED_GEMINI_MODEL = None
+_WORKING_GEMINI_MODEL = None
+_GEMINI_CANDIDATES = None
 
 
 def http_get_json(url, timeout=15):
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/4.2)"}
+        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/4.3)"}
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -175,40 +176,37 @@ def evaluate_pair(p, symbol):
     }
 
 
-def resolve_gemini_model():
-    """پیدا کردن خودکار مدل فعال Gemini Flash از API"""
-    global _CACHED_GEMINI_MODEL
-    if _CACHED_GEMINI_MODEL:
-        return _CACHED_GEMINI_MODEL
+def get_gemini_candidates():
+    """دریافت لیست مدل‌های فعال Gemini از API (با اولویت مدل‌های جدیدتر Flash)"""
+    global _GEMINI_CANDIDATES
+    if _GEMINI_CANDIDATES is not None:
+        return _GEMINI_CANDIDATES
+    candidates = []
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
         data = http_get_json(url, timeout=15)
-        models = data.get("models") or []
-        flash_candidates = []
-        other_candidates = []
-        for m in models:
+        for m in data.get("models") or []:
             name = (m.get("name") or "").replace("models/", "")
             methods = m.get("supportedGenerationMethods") or []
             if "generateContent" not in methods:
                 continue
             low = name.lower()
             if "gemini" in low and "flash" in low and "tts" not in low and "image" not in low:
-                flash_candidates.append(name)
-            elif "gemini" in low and "tts" not in low and "image" not in low:
-                other_candidates.append(name)
-        picked = (flash_candidates or other_candidates or ["gemini-flash-latest"])[0]
-        _CACHED_GEMINI_MODEL = picked
-        print(f"[INFO] مدل انتخاب‌شده Gemini: {picked}")
-        return picked
+                candidates.append(name)
+        candidates.reverse()
     except Exception as e:
         print(f"[WARN] خطا در لیست مدل‌های Gemini: {e}")
-        return "gemini-flash-latest"
+    for fallback in ("gemini-flash-latest", "gemini-2.5-flash-lite"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+    _GEMINI_CANDIDATES = candidates
+    return candidates
 
 
 def get_gemini_note(token):
+    global _WORKING_GEMINI_MODEL
     if not GEMINI_API_KEY:
         return ""
-    model = resolve_gemini_model()
     prompt = (
         f"یک تحلیل بسیار کوتاه ۲ خطی فارسی درباره مومنتوم و ریسک این ارز صرافی KCEX بنویس:\n"
         f"نماد: {token['symbol']} | امتیاز: {token['score']}/10 | حجم ۵ دقیقه: ${token['vol_5m']:,.0f} "
@@ -216,15 +214,18 @@ def get_gemini_note(token):
         f"خرید/فروش: {token['buys_5m']}/{token['sells_5m']} | نقدینگی: ${token['liquidity']:,.0f}"
     )
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except Exception as e:
-        print(f"[WARN] Gemini ({model}): {e}")
-        return ""
+    models_to_try = [_WORKING_GEMINI_MODEL] if _WORKING_GEMINI_MODEL else get_gemini_candidates()
+    for model in models_to_try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                _WORKING_GEMINI_MODEL = model
+                return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception as e:
+            print(f"[WARN] Gemini ({model}): {e}")
+    return ""
 
 
 def send_telegram(text):
