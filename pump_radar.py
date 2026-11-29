@@ -1,168 +1,210 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pump_radar.py — رادار هوش مصنوعی Gemini (سولانا)
+pump_radar.py — رادار پامپ سولانا (حجم ۵ دقیقه‌ای DexScreener + تلگرام + تحلیل اختیاری Gemini)
 """
+
 import os
 import sys
-import time
 import json
 import urllib.request
 import urllib.error
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
-UA = {"User-Agent": "Mozilla/5.0 (compatible; PumpRadar/14.0)"}
-GT = "https://api.geckoterminal.com/api/v2"
+# ================== تنظیمات فیلتر (قابل تغییر) ==================
+CHAIN_ID = "solana"
 
-# کلید API جمنای شما
-GEMINI_KEY = "AQ.Ab8RN6KZemLT8PmoOSA_XyqyBkI2-KqTxLwuA5-TKOR2rSYIPg"
+MIN_VOL_5M = 10000          # حداقل حجم معاملات در ۵ دقیقه (دلار)
+MIN_PRICE_CHANGE_5M = 5.0  # حداقل درصد رشد قیمت در ۵ دقیقه
+MIN_BUY_RATIO_5M = 0.60    # حداقل نسبت خرید به کل معاملات ۵ دقیقه (۶۰٪)
+MIN_BUYS_5M = 15           # حداقل تعداد تراکنش خرید در ۵ دقیقه
+MIN_LIQUIDITY = 10000      # حداقل نقدینگی (دلار)
+MIN_MCAP = 20000           # حداقل مارکت‌کپ (دلار)
+MAX_MCAP = 5000000         # حداکثر مارکت‌کپ (دلار)
+MAX_ALERTS_PER_RUN = 5     # حداکثر تعداد پیام در هر اجرا
+# ================================================================
 
-MIN_LIQ = 10_000          
-VOLUME_MULTIPLIER = 3.0   
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+CHAT_ID = os.environ.get("CHAT_ID", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-def _get_safe(url, headers=UA, data=None):
-    for attempt in range(3):
+
+def http_get_json(url, timeout=15):
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (PumpRadar/1.0)"}
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_candidate_tokens():
+    """دریافت توکن‌های فعال و بوست‌شدهٔ سولانا از DexScreener"""
+    addresses = []
+    seen = set()
+    endpoints = [
+        "https://api.dexscreener.com/token-boosts/latest/v1",
+        "https://api.dexscreener.com/token-boosts/top/v1",
+        "https://api.dexscreener.com/token-profiles/latest/v1",
+    ]
+    for url in endpoints:
         try:
-            time.sleep(2.0)
-            req = urllib.request.Request(url, headers=headers, data=data)
-            with urllib.request.urlopen(req, timeout=20) as response:
-                return json.loads(response.read().decode())
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                time.sleep(5.0 * (attempt + 1))
-                continue
-            return None
-        except Exception:
-            time.sleep(2.0)
-    return None
+            data = http_get_json(url)
+            if isinstance(data, list):
+                for item in data:
+                    if item.get("chainId") == CHAIN_ID:
+                        addr = item.get("tokenAddress")
+                        if addr and addr not in seen:
+                            seen.add(addr)
+                            addresses.append(addr)
+        except Exception as e:
+            print(f"[WARN] خطا در دریافت {url}: {e}")
+    return addresses[:60]
 
-def analyze_with_gemini(name, price_change, volume_ratio, reserve):
-    """تحلیل هوشمند توکن با Google Gemini API با مدیریت امن پاسخ‌ها"""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI_KEY}"
-    headers = {"Content-Type": "application/json"}
-    
-    prompt = f"توکن {name} با جهش حجم {volume_ratio:.1f} برابر و تغییر قیمت {price_change:+.2f}%. در یک جمله کوتاه فارسی بگو آیا ارزش بررسی دارد؟"
-    
-    payload = {
-        "contents": [{
-            "parts": [{"text": prompt}]
-        }]
-    }
-    
-    try:
-        req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=15) as response:
-            res = json.loads(response.read().decode())
-            candidates = res.get('candidates', [])
-            if candidates:
-                content = candidates[0].get('content', {})
-                parts = content.get('parts', [])
-                if parts:
-                    return parts[0].get('text', 'تحلیلی ثبت نشد.').strip()
-    except Exception:
-        pass
-    return "تحلیل موقتاً در دسترس نیست."
 
-def notify_telegram(token, chat, text):
-    if not token or not chat:
-        return False
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    body = json.dumps({"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}).encode()
+def fetch_pairs_for_tokens(addresses):
+    """دریافت اطلاعات کامل جفت‌ارزها در دسته‌های ۳۰تایی"""
+    pairs = []
+    for i in range(0, len(addresses), 30):
+        chunk = ",".join(addresses[i:i + 30])
+        url = f"https://api.dexscreener.com/tokens/v1/{CHAIN_ID}/{chunk}"
+        try:
+            data = http_get_json(url)
+            if isinstance(data, list):
+                pairs.extend(data)
+        except Exception as e:
+            print(f"[WARN] خطا در دریافت جزئیات توکن‌ها: {e}")
+    return pairs
+
+
+def filter_pumps(pairs):
+    """فیلتر کردن ارزهایی که در ۵ دقیقهٔ اخیر حجم و خرید بالا داشته‌اند"""
+    best_by_token = {}
+
+    for p in pairs:
+        if p.get("chainId") != CHAIN_ID:
+            continue
+
+        vol_5m = float((p.get("volume") or {}).get("m5") or 0)
+        change_5m = float((p.get("priceChange") or {}).get("m5") or 0)
+        txns_5m = (p.get("txns") or {}).get("m5") or {}
+        buys_5m = int(txns_5m.get("buys") or 0)
+        sells_5m = int(txns_5m.get("sells") or 0)
+        total_txns_5m = buys_5m + sells_5m
+        buy_ratio = (buys_5m / total_txns_5m) if total_txns_5m > 0 else 0
+
+        liquidity = float((p.get("liquidity") or {}).get("usd") or 0)
+        mcap = float(p.get("marketCap") or p.get("fdv") or 0)
+
+        if vol_5m < MIN_VOL_5M:
+            continue
+        if change_5m < MIN_PRICE_CHANGE_5M:
+            continue
+        if buys_5m < MIN_BUYS_5M or buy_ratio < MIN_BUY_RATIO_5M:
+            continue
+        if liquidity < MIN_LIQUIDITY:
+            continue
+        if mcap < MIN_MCAP or mcap > MAX_MCAP:
+            continue
+
+        token_addr = (p.get("baseToken") or {}).get("address", "")
+        if not token_addr:
+            continue
+
+        # اگر چند استخر دارد، استخر با حجم ۵ دقیقه‌ای بیشتر را نگه دار
+        if token_addr not in best_by_token or vol_5m > best_by_token[token_addr]["vol_5m"]:
+            best_by_token[token_addr] = {
+                "name": (p.get("baseToken") or {}).get("name", "Unknown"),
+                "symbol": (p.get("baseToken") or {}).get("symbol", "???"),
+                "address": token_addr,
+                "price": p.get("priceUsd", "0"),
+                "vol_5m": vol_5m,
+                "change_5m": change_5m,
+                "buys_5m": buys_5m,
+                "sells_5m": sells_5m,
+                "buy_ratio": buy_ratio * 100,
+                "liquidity": liquidity,
+                "mcap": mcap,
+                "url": p.get("url", f"https://dexscreener.com/{CHAIN_ID}/{token_addr}"),
+            }
+
+    results = sorted(best_by_token.values(), key=lambda x: x["vol_5m"], reverse=True)
+    return results[:MAX_ALERTS_PER_RUN]
+
+
+def get_gemini_note(token):
+    """تحلیل کوتاه فارسی با Gemini (اختیاری)"""
+    if not GEMINI_API_KEY:
+        return ""
+    prompt = (
+        f"یک تحلیل بسیار کوتاه ۲ خطی فارسی درباره ریسک و مومنتوم این توکن سولانا بنویس:\n"
+        f"نماد: {token['symbol']} | حجم ۵ دقیقه: ${token['vol_5m']:,.0f} | "
+        f"تغییر ۵ دقیقه: {token['change_5m']:+.1f}% | خرید/فروش ۵دقیقه: {token['buys_5m']}/{token['sells_5m']} | "
+        f"نقدینگی: ${token['liquidity']:,.0f} | مارکت‌کپ: ${token['mcap']:,.0f}"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
-        req = urllib.request.Request(url, data=body, headers={**UA, "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return True
-    except Exception:
-        return False
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except Exception as e:
+        print(f"[WARN] خطا در Gemini: {e}")
+        return ""
+
+
+def send_telegram(text):
+    if not TELEGRAM_TOKEN or not CHAT_ID:
+        print("[INFO] TELEGRAM_TOKEN یا CHAT_ID تنظیم نشده است. خروجی فقط در لاگ چاپ می‌شود:\n")
+        print(text)
+        return
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    payload = json.dumps({
+        "chat_id": CHAT_ID,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        resp.read()
+
+
+def main():
+    print(f"[{datetime.now(timezone.utc).isoformat()}] شروع اسکن ۵ دقیقه‌ای سولانا...")
+    addresses = fetch_candidate_tokens()
+    if not addresses:
+        print("هیچ توکن کاندیدایی پیدا نشد.")
+        return
+
+    pairs = fetch_pairs_for_tokens(addresses)
+    pumps = filter_pumps(pairs)
+    print(f"تعداد ارزهای واجد شرایط: {len(pumps)}")
+
+    for t in pumps:
+        ai_note = get_gemini_note(t)
+        msg = (
+            f"🚀 <b>هشدار ورود حجم ۵ دقیقه‌ای (سولانا)</b>\n\n"
+            f"🪙 <b>{t['name']} ({t['symbol']})</b>\n"
+            f"💵 قیمت: <code>${t['price']}</code>\n"
+            f"📈 رشد ۵ دقیقه: <b>{t['change_5m']:+.1f}%</b>\n"
+            f"🔥 حجم ۵ دقیقه: <b>${t['vol_5m']:,.0f}</b>\n"
+            f"🟢/🔴 خرید و فروش ۵ دقیقه: <b>{t['buys_5m']} / {t['sells_5m']}</b> ({t['buy_ratio']:.0f}% خرید)\n"
+            f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b>\n"
+            f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
+            f"📋 آدرس:\n<code>{t['address']}</code>\n"
+            f"🔗 <a href=\"{t['url']}\">مشاهده در DexScreener</a>"
+        )
+        if ai_note:
+            msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
+
+        try:
+            send_telegram(msg)
+            print(f"[OK] ارسال شد: {t['symbol']}")
+        except Exception as e:
+            print(f"[ERR] خطا در ارسال تلگرام برای {t['symbol']}: {e}")
+
 
 if __name__ == "__main__":
-    tk = os.environ.get("TG_TOKEN")
-    ch = os.environ.get("TG_CHAT")
-    
-    # تنظیم دقیق ساعت به وقت محلی ایران (UTC +3:30)
-    Iran_TZ = timezone(timedelta(hours=3, minutes=30))
-    current_time_str = datetime.now(Iran_TZ).strftime('%H:%M:%S (IRST)')
-    
-    data = _get_safe(f"{GT}/networks/solana/trending_pools?page=1")
-    
-    msg_lines = [f"<b>🤖 رادار هوش مصنوعی Gemini (سولانا)</b>\n<code>{current_time_str}</code>\n"]
-    sent_count = 0
-    
-    if data and "data" in data:
-        for it in data["data"]:
-            attr = it.get("attributes", {})
-            name = attr.get("name", "Unknown")
-            
-            current_price = float(attr.get("price_in_usd") or attr.get("base_token_price_usd") or 0)
-            vol = attr.get("volume_usd", {}) or {}
-            v5 = float(vol.get("m5") or 0)
-            v24 = float(vol.get("h24") or 0)
-            reserve = float(attr.get("reserve_in_usd") or 0)
-            price_change = float(attr.get("price_change_percentage", {}).get("m5") or 0)
-            
-            avg_5m_baseline = max(v24 / 288.0, 1.0)
-            volume_ratio = v5 / avg_5m_baseline
-            
-            if reserve < MIN_LIQ:
-                continue
-                
-            signal_type = None
-            if price_change <= -5.0:
-                signal_type = "DUMP"
-            elif volume_ratio >= VOLUME_MULTIPLIER:
-                if -2.0 <= price_change <= 4.0:
-                    signal_type = "PRE_PUMP"
-                elif price_change > 4.0:
-                    signal_type = "ACTIVE_PUMP"
-            
-            if not signal_type:
-                continue
-                
-            rel = it.get("relationships", {})
-            base_token_id = ((rel.get("base_token") or {}).get("data") or {}).get("id", "")
-            if base_token_id.startswith("solana_"):
-                base_token_id = base_token_id[7:]
-                
-            ai_comment = analyze_with_gemini(name, price_change, volume_ratio, reserve)
-            
-            if signal_type == "PRE_PUMP":
-                msg_lines.append(f"🟢 <b>[پیش‌پامپ / پول هوشمند] {name}</b>")
-            elif signal_type == "ACTIVE_PUMP":
-                msg_lines.append(f"🚀 <b>[در حال پامپ ⚡️] {name}</b>")
-            elif signal_type == "DUMP":
-                msg_lines.append(f"🔴 <b>[هشدار دامپ ⚠️] {name}</b>")
-                
-            msg_lines.append(f"⚡️ جهش حجم: <b>×{volume_ratio:.1f} برابر</b> | تغییر ۵دقیقه: {price_change:+.2f}%")
-            msg_lines.append(f"💰 نقدینگی: ${reserve:,.0f}")
-            msg_lines.append(f"🧠 <b>تحلیل Gemini:</b> <i>{ai_comment}</i>")
-            
-            if signal_type in ["PRE_PUMP", "ACTIVE_PUMP"] and current_price > 0:
-                buy_price = current_price
-                target_1 = current_price * 1.30
-                target_2 = current_price * 1.60
-                stop_loss = current_price * 0.85
-                
-                if current_price < 0.00001:
-                    b_fmt, t1_fmt, t2_fmt, s_fmt = f"{buy_price:.10f}", f"{target_1:.10f}", f"{target_2:.10f}", f"{stop_loss:.10f}"
-                elif current_price < 0.01:
-                    b_fmt, t1_fmt, t2_fmt, s_fmt = f"{buy_price:.6f}", f"{target_1:.6f}", f"{target_2:.6f}", f"{stop_loss:.6f}"
-                else:
-                    b_fmt, t1_fmt, t2_fmt, s_fmt = f"{buy_price:.4f}", f"{target_1:.4f}", f"{target_2:.4f}", f"{stop_loss:.4f}"
-
-                msg_lines.append(f"📥 ورود: <code>{b_fmt}</code>")
-                msg_lines.append(f"🎯 تارگت ۱ (+30%): <code>{t1_fmt}</code>")
-                msg_lines.append(f"🎯 تارگت ۲ (+60%): <code>{t2_fmt}</code>")
-                msg_lines.append(f"🛑 حد ضرر (-15%): <code>{s_fmt}</code>")
-            
-            if base_token_id:
-                msg_lines.append(f"📋 کانترکت: <code>{base_token_id}</code>")
-            msg_lines.append("----------------------------")
-            sent_count += 1
-            
-            if sent_count >= 3:
-                break
-                
-    if sent_count > 0:
-        msg = "\n".join(msg_lines)
-        if tk and ch:
-            notify_telegram(tk, ch, msg)
+    main()
