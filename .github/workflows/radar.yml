@@ -27,4 +27,10 @@ jobs:
           key: kcex-tickers-${{ steps.cache_time.outputs.bucket }}
           restore-keys: |
             kcex-tickers-
-      - run: TG_TOKEN="${{ secrets.TG_TOKEN }}" TG_CHAT="${{ secrets.TG_CHAT }}" GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" COINGECKO_API_KEY="${{ secrets.COINGECKO_API_KEY }}" python3 pump_radar.py --chains solana base eth bsc arbitrum polygon_pos avalanche optimism --top 10 --send-above 45 --telegram --allow-risk-off
+      - name: Run Pump Radar
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: python3 pump_radar.py --chains solana base eth bsc arbitrum polygon_pos avalanche optimism --top 10 --send-above 45 --telegram --allow-risk-off
