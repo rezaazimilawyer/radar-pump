@@ -198,7 +198,7 @@ def get_gemini_note(t: dict):
     )
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
 
-    for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+    for model in ("gemini-3.8-flash",):
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={urllib.parse.quote(api_key)}"
