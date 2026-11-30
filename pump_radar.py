@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای اختصاصی تمام ارزهای صرافی KCEX
+pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای (پامپ/دامپ KCEX + پول هوشمند ارزهای بزرگ و طلا)
 """
 
 import os
@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 from datetime import datetime, timezone
 
-# ================== تنظیمات فیلتر (تنظیم‌شده بر اساس آمار KCEX) ==================
+# ================== تنظیمات فیلتر آلت‌کوین‌های KCEX ==================
 DEFAULT_CHAINS = {
     "solana", "base", "bsc", "ethereum",
     "arbitrum", "avalanche", "optimism", "polygon"
@@ -30,7 +30,7 @@ CHAIN_ALIASES = {
 }
 IGNORE_SYMBOLS = {
     "USDT", "USDC", "DAI", "FDUSD", "TUSD", "USDE", "BUSD",
-    "BTC", "ETH", "WBTC", "WETH", "STETH", "SOL", "BNB"
+    "BTC", "ETH", "WBTC", "WETH", "STETH", "SOL", "BNB", "XRP", "PAXG", "XAUT"
 }
 
 KCEX_CACHE_FILE = "kcex_cache.json"
@@ -40,20 +40,33 @@ MAX_COINGECKO_PAGES = 12     # بررسی همهٔ صفحات KCEX (هر صفح�
 CG_PAGE_DELAY = 3.0          # مکث بین صفحه‌های CoinGecko
 CG_MAX_RETRIES = 3           # تعداد تلاش مجدد در صورت دریافت 429
 
-MIN_KCEX_VOL_24H = 200_000   # حداقل ۲۰۰ هزار دلار حجم ۲۴ ساعته در KCEX
+MIN_KCEX_VOL_24H = 50_000    # حداقل ۵۰ هزار دلار حجم ۲۴ ساعته در KCEX
 MAX_PRICE_DIFF = 0.25        # حداکثر ۲۵٪ اختلاف قیمت بین DEX و KCEX
-MIN_VOL_5M = 1_500           # حداقل ۱.۵ هزار دلار حجم در ۵ دقیقه
-MIN_VOL_SPIKE = 1.8          # حداقل ۱.۸ برابر میانگین ۵ دقیقه‌ایِ ۱ ساعت اخیر
-MIN_CHANGE_5M = 1.2          # حداقل +۱.۲٪ رشد قیمت در ۵ دقیقه
-MAX_CHANGE_5M = 60.0         # حداکثر +۶۰٪ (جلوگیری از ورود روی قلهٔ پامپ)
-MIN_BUY_RATIO = 53.0         # حداقل ۵۳٪ معاملات ۵ دقیقه خرید باشد
+MIN_VOL_5M = 500             # حداقل ۵۰۰ دلار حجم در ۵ دقیقه
+MIN_VOL_SPIKE = 1.5          # حداقل ۱.۵ برابر میانگین ۵ دقیقه‌ایِ ۱ ساعت اخیر
+MIN_CHANGE_5M = 1.2          # حداقل ±۱.۲٪ تغییر قیمت در ۵ دقیقه
+MAX_CHANGE_5M = 60.0         # حداکثر ±۶۰٪ (جلوگیری از ورود روی قله/کف هیجانی)
+MIN_DOMINANT_RATIO = 53.0    # حداقل ۵۳٪ خرید (برای لانگ) یا ۵۳٪ فروش (برای شورت)
 MIN_TXNS_5M = 6              # حداقل ۶ معامله در ۵ دقیقه
 MIN_LIQUIDITY = 20_000       # حداقل ۲۰ هزار دلار نقدینگی
 MIN_MCAP = 100_000           # حداقل ۱۰۰ هزار دلار مارکت‌کپ
 MAX_MCAP = 500_000_000       # حداکثر ۵۰۰ میلیون دلار مارکت‌کپ
 
+# ================== تنظیمات رادار ارزهای بزرگ و طلا ==================
+MAJOR_ASSETS = [
+    ("BTC", "BTC-USDT", "BTC_USDT"),
+    ("ETH", "ETH-USDT", "ETH_USDT"),
+    ("SOL", "SOL-USDT", "SOL_USDT"),
+    ("BNB", "BNB-USDT", "BNB_USDT"),
+    ("XRP", "XRP-USDT", "XRP_USDT"),
+    ("XAUT (طلا)", "XAUT-USDT", "XAUT_USDT"),
+]
+MAJOR_LOOKBACK_CANDLES = 6   # میانگین ۳۰ دقیقه اخیر (۶ کندل ۵ دقیقه‌ای)
+MAJOR_MIN_SPIKE = 3.0        # حداقل ۳ برابر میانگین ۳۰ دقیقه
+MAJOR_MIN_CHANGE_5M = 0.35   # حداقل ±۰.۳۵٪ حرکت قیمت در ۵ دقیقه
+
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; PumpRadar/2.2)",
+    "User-Agent": "Mozilla/5.0 (compatible; PumpRadar/3.0)",
     "Accept": "application/json",
 }
 
@@ -170,34 +183,25 @@ def fetch_dex_pairs(symbol: str):
         return []
 
 
-def score_candidate(vol_5m, spike, change_5m, buy_ratio, liquidity):
+def score_candidate(vol_5m, spike, abs_change_5m, dominant_ratio, liquidity):
     """محاسبه امتیاز ۰ تا ۱۰۰"""
     score = 0.0
     score += min(30.0, (spike / 6.0) * 30.0)
     score += min(25.0, (vol_5m / 30_000.0) * 25.0)
-    score += min(20.0, (change_5m / 12.0) * 20.0)
-    score += min(15.0, max(0.0, (buy_ratio - 50.0) / 35.0) * 15.0)
+    score += min(20.0, (abs_change_5m / 12.0) * 20.0)
+    score += min(15.0, max(0.0, (dominant_ratio - 50.0) / 35.0) * 15.0)
     score += min(10.0, (liquidity / 200_000.0) * 10.0)
     return round(min(100.0, score), 1)
 
 
-def get_gemini_note(t: dict):
-    """تحلیل کوتاه فارسی با Gemini در صورت وجود GEMINI_API_KEY"""
+def call_gemini(prompt: str):
+    """ارسال پرامپت به Gemini و دریافت پاسخ کوتاه"""
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         print("[WARN] GEMINI_API_KEY تنظیم نشده است.")
         return ""
 
-    prompt = (
-        f"ارز {t['symbol']} روی شبکه {t['chain']} در ۵ دقیقه اخیر +{t['change_5m']:.1f}% رشد داشته، "
-        f"حجم ۵ دقیقه ${t['vol_5m']:,.0f} (جهش {t['spike']:.1f}x)، "
-        f"حجم ۲۴ ساعته KCEX برابر ${t['kcex_vol_24h']:,.0f}، "
-        f"نسبت خرید {t['buy_ratio']:.0f}% ({t['buys_5m']} خرید / {t['sells_5m']} فروش)، "
-        f"نقدینگی ${t['liquidity']:,.0f} و مارکت‌کپ ${t['mcap']:,.0f}. "
-        f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، کیفیت این جهش و ریسک اصلی آن را بگو."
-    )
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-
     for model in ("gemini-3.8-flash",):
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -219,6 +223,76 @@ def get_gemini_note(t: dict):
     return ""
 
 
+def get_gemini_note(t: dict):
+    side_fa = "رشد (پامپ / ورود پول)" if t["direction"] == "LONG" else "ریزش (دامپ / خروج پول)"
+    prompt = (
+        f"ارز {t['symbol']} روی شبکه {t['chain']} در ۵ دقیقه اخیر {t['change_5m']:+.1f}% {side_fa} داشته، "
+        f"حجم ۵ دقیقه ${t['vol_5m']:,.0f} (جهش {t['spike']:.1f}x)، "
+        f"حجم ۲۴ ساعته KCEX برابر ${t['kcex_vol_24h']:,.0f}، "
+        f"معاملات ۵ دقیقه: {t['buys_5m']} خرید / {t['sells_5m']} فروش، "
+        f"نقدینگی ${t['liquidity']:,.0f} و مارکت‌کپ ${t['mcap']:,.0f}. "
+        f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، کیفیت این حرکت برای {t['direction']} و ریسک اصلی آن را بگو."
+    )
+    return call_gemini(prompt)
+
+
+def get_major_gemini_note(m: dict):
+    side_fa = "ورود پول هوشمند (LONG)" if m["direction"] == "LONG" else "خروج پول هوشمند (SHORT)"
+    prompt = (
+        f"دارایی بزرگ {m['label']} در کندل ۵ دقیقه‌ای اخیر {m['change_5m']:+.2f}% حرکت کرده ({side_fa}) "
+        f"و حجم ۵ دقیقه به ${m['vol_5m']:,.0f} رسیده که {m['spike']:.1f} برابر میانگین ۳۰ دقیقه اخیر است. "
+        f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، اهمیت این جهش حجم و ریسک ورود (فیک‌اوت/نقدینگی) را بگو."
+    )
+    return call_gemini(prompt)
+
+
+def scan_major_assets():
+    """بررسی جهش حجم ۵ دقیقه‌ای ارزهای بزرگ و طلا نسبت به میانگین ۳۰ دقیقه اخیر (OKX)"""
+    alerts = []
+    limit = MAJOR_LOOKBACK_CANDLES + 3
+    for label, inst_id, kcex_pair in MAJOR_ASSETS:
+        url = f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=5m&limit={limit}"
+        try:
+            res = http_get_json(url, timeout=12, retries=2, backoff=2.0)
+            candles = res.get("data") or []
+            if len(candles) < MAJOR_LOOKBACK_CANDLES + 2:
+                continue
+
+            # candles[0] کندل باز فعلی است؛ candles[1] آخرین کندل ۵ دقیقه‌ای بسته‌شده
+            last = candles[1]
+            prev = candles[2 : 2 + MAJOR_LOOKBACK_CANDLES]
+
+            o = float(last[1])
+            c = float(last[4])
+            vol_5m = float(last[7])  # حجم به دلار (USDT)
+            if o <= 0 or vol_5m <= 0:
+                continue
+
+            avg_vol = sum(float(x[7]) for x in prev) / len(prev)
+            if avg_vol <= 0:
+                continue
+
+            spike = vol_5m / avg_vol
+            change_5m = (c - o) / o * 100.0
+
+            if spike >= MAJOR_MIN_SPIKE and abs(change_5m) >= MAJOR_MIN_CHANGE_5M:
+                alerts.append({
+                    "label": label,
+                    "inst_id": inst_id,
+                    "kcex_pair": kcex_pair,
+                    "price": c,
+                    "change_5m": change_5m,
+                    "vol_5m": vol_5m,
+                    "avg_vol": avg_vol,
+                    "spike": spike,
+                    "direction": "LONG" if change_5m > 0 else "SHORT",
+                })
+        except Exception as e:
+            print(f"[WARN] خطا در بررسی {label}: {e}")
+        time.sleep(0.15)
+    return alerts
+
+
 def send_telegram(text: str):
     token = os.environ.get("TG_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TG_CHAT") or os.environ.get("TELEGRAM_CHAT_ID")
@@ -238,7 +312,7 @@ def send_telegram(text: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="KCEX 5m Volume Pump Radar")
+    parser = argparse.ArgumentParser(description="KCEX 5m Pump/Dump + Majors Smart Money Radar")
     parser.add_argument("--chains", nargs="+", default=list(DEFAULT_CHAINS))
     parser.add_argument("--top", type=int, default=10)
     parser.add_argument("--send-above", type=float, default=45.0)
@@ -249,8 +323,37 @@ def main():
     allowed_chains = {CHAIN_ALIASES.get(c.lower(), c.lower()) for c in args.chains}
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    print(f"[{now_iso}] شروع اسکن ۵ دقیقه‌ای تمام ارزهای KCEX...")
+    print(f"[{now_iso}] شروع اسکن ۵ دقیقه‌ای KCEX + ارزهای بزرگ و طلا...")
 
+    # 1) اسکن ارزهای بزرگ و طلا
+    major_alerts = scan_major_assets()
+    print(f"[INFO] تعداد سیگنال ارزهای بزرگ و طلا: {len(major_alerts)}")
+    for m in major_alerts:
+        is_long = m["direction"] == "LONG"
+        header = "🐋🟢 <b>ورود پول هوشمند (LONG)</b>" if is_long else "🐋🔴 <b>خروج پول هوشمند (SHORT)</b>"
+        kcex_url = f"https://www.kcex.com/exchange/{m['kcex_pair']}"
+        ai_note = get_major_gemini_note(m)
+        msg = (
+            f"{header}\n\n"
+            f"💎 <b>{m['label']}</b>\n"
+            f"💵 قیمت: <b>${m['price']:,.4f}</b> (۵ دقیقه: <b>{m['change_5m']:+.2f}%</b>)\n"
+            f"🔥 حجم ۵ دقیقه: <b>${m['vol_5m']:,.0f}</b> (جهش <b>{m['spike']:.1f}x</b> نسبت به میانگین ۳۰ دقیقه)\n"
+            f"📊 میانگین ۳۰ دقیقه: <b>${m['avg_vol']:,.0f}</b>\n"
+            f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a>"
+        )
+        if ai_note:
+            msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
+
+        if args.telegram:
+            try:
+                send_telegram(msg)
+                print(f"[OK] ارسال شد به تلگرام (بزرگ): {m['label']} ({m['direction']} | {m['spike']:.1f}x)")
+            except Exception as e:
+                print(f"[ERR] خطا در ارسال تلگرام برای {m['label']}: {e}")
+        else:
+            print(f"[DRY-RUN MAJOR] {m['label']} | {m['direction']} | {m['spike']:.1f}x | {m['change_5m']:+.2f}%")
+
+    # 2) اسکن آلت‌کوین‌های KCEX (هم پامپ/لانگ و هم دامپ/شورت)
     kcex_tokens = fetch_kcex_tokens()
     print(f"[INFO] تعداد کل ارزهای KCEX برای بررسی: {len(kcex_tokens)}")
 
@@ -262,7 +365,7 @@ def main():
         "low_vol_5m": 0,
         "low_spike": 0,
         "bad_change_5m": 0,
-        "low_txns_or_buy": 0,
+        "low_txns_or_ratio": 0,
         "low_liquidity": 0,
         "bad_mcap": 0,
         "low_score": 0,
@@ -277,7 +380,7 @@ def main():
 
         kcex_price = info["price"]
         pairs = fetch_dex_pairs(sym)
-        time.sleep(0.22)  # رعایت محدودیت DexScreener برای جلوگیری از 429
+        time.sleep(0.22)
 
         if not pairs:
             stats["no_dex_pair"] += 1
@@ -333,17 +436,23 @@ def main():
             continue
 
         change_5m = float((best_pair.get("priceChange") or {}).get("m5") or 0)
-        if change_5m < MIN_CHANGE_5M or change_5m > MAX_CHANGE_5M:
+        abs_change = abs(change_5m)
+        if abs_change < MIN_CHANGE_5M or abs_change > MAX_CHANGE_5M:
             stats["bad_change_5m"] += 1
             continue
+
+        direction = "LONG" if change_5m > 0 else "SHORT"
 
         txns_5m = (best_pair.get("txns") or {}).get("m5") or {}
         buys_5m = int(txns_5m.get("buys") or 0)
         sells_5m = int(txns_5m.get("sells") or 0)
         total_txns = buys_5m + sells_5m
         buy_ratio = (buys_5m / total_txns * 100.0) if total_txns > 0 else 0.0
-        if total_txns < MIN_TXNS_5M or buy_ratio < MIN_BUY_RATIO:
-            stats["low_txns_or_buy"] += 1
+        sell_ratio = 100.0 - buy_ratio if total_txns > 0 else 0.0
+        dominant_ratio = buy_ratio if direction == "LONG" else sell_ratio
+
+        if total_txns < MIN_TXNS_5M or dominant_ratio < MIN_DOMINANT_RATIO:
+            stats["low_txns_or_ratio"] += 1
             continue
 
         liquidity = float((best_pair.get("liquidity") or {}).get("usd") or 0)
@@ -356,13 +465,14 @@ def main():
             stats["bad_mcap"] += 1
             continue
 
-        score = score_candidate(vol_5m, spike, change_5m, buy_ratio, liquidity)
+        score = score_candidate(vol_5m, spike, abs_change, dominant_ratio, liquidity)
         if score < args.send_above:
             stats["low_score"] += 1
             continue
 
         candidates.append({
             "symbol": sym,
+            "direction": direction,
             "chain": (best_pair.get("chainId") or "").lower(),
             "address": best_pair.get("baseToken", {}).get("address") or "",
             "price": float(best_pair.get("priceUsd") or kcex_price),
@@ -373,6 +483,7 @@ def main():
             "buys_5m": buys_5m,
             "sells_5m": sells_5m,
             "buy_ratio": buy_ratio,
+            "sell_ratio": sell_ratio,
             "liquidity": liquidity,
             "mcap": mcap,
             "score": score,
@@ -394,14 +505,18 @@ def main():
             sec_url = f"https://tokensniffer.com/token/{t['chain']}/{t['address']}"
             sec_name = "TokenSniffer"
 
+        is_long = t["direction"] == "LONG"
+        header = "🚨🟢 <b>رادار پامپ / ورود پول KCEX (LONG)</b>" if is_long else "🚨🔴 <b>رادار دامپ / خروج پول KCEX (SHORT)</b>"
+        ratio_text = f"{t['buy_ratio']:.0f}% خرید" if is_long else f"{t['sell_ratio']:.0f}% فروش"
+
         ai_note = get_gemini_note(t)
         msg = (
-            f"🚨 <b>رادار جهش ۵ دقیقه‌ای KCEX</b>\n\n"
+            f"{header}\n\n"
             f"🪙 <b>{t['symbol']}</b> ({t['chain'].upper()}) | امتیاز: <b>{t['score']}/100</b>\n"
-            f"💵 قیمت: <b>${t['price']:.6g}</b> (۵ دقیقه: <b>+{t['change_5m']:.1f}%</b>)\n"
+            f"💵 قیمت: <b>${t['price']:.6g}</b> (۵ دقیقه: <b>{t['change_5m']:+.1f}%</b>)\n"
             f"🔥 حجم ۵ دقیقه: <b>${t['vol_5m']:,.0f}</b> (جهش <b>{t['spike']:.1f}x</b>)\n"
             f"📈 حجم ۲۴ساعته KCEX: <b>${t['kcex_vol_24h']:,.0f}</b>\n"
-            f"🟢/🔴 خرید و فروش ۵ دقیقه: <b>{t['buys_5m']} / {t['sells_5m']}</b> ({t['buy_ratio']:.0f}% خرید)\n"
+            f"🟢/🔴 خرید و فروش ۵ دقیقه: <b>{t['buys_5m']} / {t['sells_5m']}</b> ({ratio_text})\n"
             f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b>\n"
             f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
             f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a> | 🔗 <a href=\"{t['url']}\">DexScreener</a> | 🛡️ <a href=\"{sec_url}\">{sec_name}</a>"
@@ -412,11 +527,11 @@ def main():
         if args.telegram:
             try:
                 send_telegram(msg)
-                print(f"[OK] ارسال شد به تلگرام: {t['symbol']} (امتیاز {t['score']})")
+                print(f"[OK] ارسال شد به تلگرام: {t['symbol']} ({t['direction']} | امتیاز {t['score']})")
             except Exception as e:
                 print(f"[ERR] خطا در ارسال تلگرام برای {t['symbol']}: {e}")
         else:
-            print(f"[DRY-RUN] {t['symbol']} | score={t['score']} | vol5m=${t['vol_5m']:,.0f} | +{t['change_5m']:.1f}%")
+            print(f"[DRY-RUN] {t['symbol']} | {t['direction']} | score={t['score']} | vol5m=${t['vol_5m']:,.0f} | {t['change_5m']:+.1f}%")
 
 
 if __name__ == "__main__":
