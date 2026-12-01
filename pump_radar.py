@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pump_radar.py —- رادار جهش حجم ۵ دقیقه‌ای و رادار روند تدریجی ۱ ساعته
-(پامپ/دامپ KCEX + پول هوشمند ارزهای بزرگ و طلا)
+pump_radar.py — رادار جهش حجم ۵ دقیقه‌ای + پامپ تدریجی ۱ ساعته (KCEX + پول هوشمند ارزهای بزرگ و طلا)
 """
 
 import os
@@ -15,7 +14,7 @@ import urllib.error
 import urllib.parse
 from datetime import datetime, timezone
 
-# ================== تنظیمات فیلتر آلت‌کوین‌های KCEX ==================
+# ================== تنظیمات فیلتر آلتکوین‌های KCEX ==================
 DEFAULT_CHAINS = {
     "solana", "base", "bsc", "ethereum",
     "arbitrum", "avalanche", "optimism", "polygon"
@@ -35,32 +34,43 @@ IGNORE_SYMBOLS = {
 }
 
 KCEX_CACHE_FILE = "kcex_cache.json"
-KCEX_CACHE_TTL = 6 * 3600    # اعتبار کش: ۶ ساعت
+KCEX_CACHE_TTL = 30 * 60     # اعتبار کش: ۳۰ دقیقه (به‌روزرسانی سریع‌تر قیمت و حجم ارزهای در حال پامپ)
 
 MAX_COINGECKO_PAGES = 12     # بررسی همهٔ صفحات KCEX (هر صفحه تا ۱۰۰ ارز)
 CG_PAGE_DELAY = 3.0          # مکث بین صفحه‌های CoinGecko
 CG_MAX_RETRIES = 3           # تعداد تلاش مجدد در صورت دریافت 429
 
-MIN_KCEX_VOL_24H = 50_000    # حداقل ۵۰ هزار دلار حجم ۲۴ ساعته در KCEX
-MAX_PRICE_DIFF = 0.25        # حداکثر ۲۵٪ اختلاف قیمت بین DEX و KCEX
+MIN_KCEX_VOL_24H = 15_000    # حداقل ۱۵ هزار دلار حجم ۲۴ ساعته در KCEX (برای شکار زودتر ارزهای کم‌حجم)
+MAX_PRICE_DIFF = 0.65        # حداکثر ۶۵٪ اختلاف قیمت عادی با کش KCEX
+PUMP_MAX_PRICE_DIFF = 1.25   # حداکثر ۱۲۵٪ اختلاف قیمت هنگام جهش شدید + نقدینگی مناسب (جلوگیری از حذف پامپ‌های +۱۰۰٪)
+PUMP_DIFF_MIN_LIQ = 50_000   # حداقل نقدینگی لازم برای پذیرش اختلاف قیمت تا ۱۲۵٪ هنگام پامپ
+
+# --- فیلترهای رادار لحظه‌ای ۵ دقیقه‌ای ---
 MIN_VOL_5M = 500             # حداقل ۵۰۰ دلار حجم در ۵ دقیقه
 MIN_VOL_SPIKE = 1.5          # حداقل ۱.۵ برابر میانگین ۵ دقیقه‌ایِ ۱ ساعت اخیر
 MIN_CHANGE_5M = 1.2          # حداقل ±۱.۲٪ تغییر قیمت در ۵ دقیقه
 MAX_CHANGE_5M = 60.0         # حداکثر ±۶۰٪ (جلوگیری از ورود روی قله/کف هیجانی)
 MIN_DOMINANT_RATIO = 53.0    # حداقل ۵۳٪ خرید (برای لانگ) یا ۵۳٪ فروش (برای شورت)
 MIN_TXNS_5M = 6              # حداقل ۶ معامله در ۵ دقیقه
+
+# --- فیلترهای رادار پامپ/دامپ تدریجی ۱ ساعته (برای رشدهای پله‌ای مثل +۳۳٪) ---
+ENABLE_TREND_RADAR = True
+TREND_MIN_CHANGE_1H = 8.0    # حداقل ±۸٪ تغییر قیمت در ۱ ساعت اخیر
+TREND_MAX_CHANGE_1H = 80.0   # حداکثر ±۸۰٪
+TREND_MIN_VOL_1H = 25_000    # حداقل ۲۵ هزار دلار حجم در ۱ ساعت اخیر
+TREND_MIN_TXNS_1H = 30       # حداقل ۳۰ معامله در ۱ ساعت اخیر
+TREND_MIN_RATIO_1H = 55.0    # حداقل ۵۵٪ خرید (یا فروش) در ۱ ساعت اخیر
+
+# --- فیلتر ضد دامپِ کاذب (اصلاح در روند صعودی) ---
+COUNTER_TREND_H1_TH = 4.0    # اگر ۱ ساعته بالای +۴٪ بود...
+COUNTER_TREND_H24_TH = 15.0  # ...یا ۲۴ ساعته بالای +۱۵٪ بود، شرط شورت سخت‌تر می‌شود:
+COUNTER_SHORT_MIN_CHG = 2.5  # حداقل -۲.۵٪ ریزش در ۵ دقیقه
+COUNTER_SHORT_MIN_SPIKE = 2.0
+COUNTER_SHORT_MIN_SELL = 60.0  # حداقل ۶۰٪ فروش در ۵ دقیقه
+
 MIN_LIQUIDITY = 20_000       # حداقل ۲۰ هزار دلار نقدینگی
 MIN_MCAP = 100_000           # حداقل ۱۰۰ هزار دلار مارکت‌کپ
 MAX_MCAP = 500_000_000       # حداکثر ۵۰۰ میلیون دلار مارکت‌کپ
-
-# ================== (جدید) تنظیمات رادار پامپ تدریجی ==================
-MIN_CHANGE_1H_GRADUAL = 8.0          # حداقل +۸٪ رشد در ۱ ساعت
-MIN_BUY_RATIO_1H_GRADUAL = 55.0      # حداقل ۵۵٪ خرید در ۱ ساعت
-
-# ================== (جدید) تنظیمات سخت‌گیرانه برای شورت در روند صعودی ==================
-UPTREND_THRESHOLD_H1 = 5.0           # تعریف روند صعودی: رشد بیش از +۵٪ در ۱ ساعت
-STRICT_MIN_CHANGE_5M_SHORT = 2.5     # حداقل افت ۵ دقیقه‌ای برای شورت در روند صعودی: ۲.۵٪
-STRICT_MIN_SELL_RATIO_SHORT = 60.0   # حداقل نسبت فروش برای شورت در روند صعودی: ۶۰٪
 
 # ================== تنظیمات رادار ارزهای بزرگ و طلا ==================
 MAJOR_ASSETS = [
@@ -132,14 +142,15 @@ def save_kcex_cache(tokens: dict):
         print(f"[WARN] خطا در ذخیره کش KCEX: {e}")
 
 
-def fetch_kcex_tokens():
-    """دریافت لیست تمام ارزهای جفت USDT در KCEX از کش یا CoinGecko"""
-    cached = load_kcex_cache()
-    if cached:
-        return cached
+def fetch_kcex_tokens(force_refresh: bool = False):
+    """دریافت لیست تمام ارزهای جفت USDT در KCEX از کش یا CoinGecko (KCEX API عمومی مستقیم ندارد)"""
+    if not force_refresh:
+        cached = load_kcex_cache()
+        if cached:
+            return cached
 
-    secret_b66ff6a0 = os.environ.get("COINGECKO_API_KEY", "").strip()
-    extra_headers = {"x-cg-demo-api-key": secret_b66ff6a0} if secret_b66ff6a0 else None
+    cg_api_key = os.environ.get("COINGECKO_API_KEY", "").strip()
+    extra_headers = {"x-cg-demo-api-key": cg_api_key} if cg_api_key else None
 
     tokens = {}  # symbol -> {"price": float, "vol_24h": float}
     for page in range(1, MAX_COINGECKO_PAGES + 1):
@@ -194,13 +205,23 @@ def fetch_dex_pairs(symbol: str):
 
 
 def score_candidate(vol_5m, spike, abs_change_5m, dominant_ratio, liquidity):
-    """محاسبه امتیاز ۰ تا ۱۰۰ برای جهش ۵ دقیقه‌ای"""
+    """محاسبه امتیاز ۰ تا ۱۰۰ برای رادار ۵ دقیقه‌ای"""
     score = 0.0
     score += min(30.0, (spike / 6.0) * 30.0)
     score += min(25.0, (vol_5m / 30_000.0) * 25.0)
     score += min(20.0, (abs_change_5m / 12.0) * 20.0)
     score += min(15.0, max(0.0, (dominant_ratio - 50.0) / 35.0) * 15.0)
     score += min(10.0, (liquidity / 200_000.0) * 10.0)
+    return round(min(100.0, score), 1)
+
+
+def score_trend_candidate(vol_1h, abs_change_1h, dominant_ratio_1h, liquidity):
+    """محاسبه امتیاز ۰ تا ۱۰۰ برای رادار پامپ/دامپ تدریجی ۱ ساعته"""
+    score = 0.0
+    score += min(30.0, (abs_change_1h / 25.0) * 30.0)
+    score += min(30.0, (vol_1h / 300_000.0) * 30.0)
+    score += min(25.0, max(0.0, (dominant_ratio_1h - 50.0) / 25.0) * 25.0)
+    score += min(15.0, (liquidity / 300_000.0) * 15.0)
     return round(min(100.0, score), 1)
 
 
@@ -212,7 +233,7 @@ def call_gemini(prompt: str):
         return ""
 
     body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-    for model in ("gemini-1.5-flash", "gemini-pro"):
+    for model in ("gemini-3.8-flash",):
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent?key={urllib.parse.quote(api_key)}"
@@ -235,11 +256,12 @@ def call_gemini(prompt: str):
 
 def get_gemini_note(t: dict):
     side_fa = "رشد (پامپ / ورود پول)" if t["direction"] == "LONG" else "ریزش (دامپ / خروج پول)"
+    mode_fa = "پامپ/دامپ تدریجی ۱ ساعته" if t["mode"] == "TREND" else "جهش ۵ دقیقه‌ای"
     prompt = (
-        f"ارز {t['symbol']} روی شبکه {t['chain']} در ۵ دقیقه اخیر {t['change_5m']:+.1f}% {side_fa} داشته، "
-        f"حجم ۵ دقیقه ${t['vol_5m']:,.0f} (جهش {t['spike']:.1f}x)، "
+        f"ارز {t['symbol']} روی شبکه {t['chain']} ({mode_fa}) در ۵ دقیقه اخیر {t['change_5m']:+.1f}%، "
+        f"در ۱ ساعت اخیر {t['change_1h']:+.1f}% و در ۲۴ ساعت اخیر {t['change_24h']:+.1f}% حرکت داشته ({side_fa}). "
+        f"حجم ۵ دقیقه ${t['vol_5m']:,.0f} (جهش {t['spike']:.1f}x)، حجم ۱ ساعت ${t['vol_1h']:,.0f}، "
         f"حجم ۲۴ ساعته KCEX برابر ${t['kcex_vol_24h']:,.0f}، "
-        f"معاملات ۵ دقیقه: {t['buys_5m']} خرید / {t['sells_5m']} فروش، "
         f"نقدینگی ${t['liquidity']:,.0f} و مارکت‌کپ ${t['mcap']:,.0f}. "
         f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، کیفیت این حرکت برای {t['direction']} و ریسک اصلی آن را بگو."
     )
@@ -252,16 +274,6 @@ def get_major_gemini_note(m: dict):
         f"دارایی بزرگ {m['label']} در کندل ۵ دقیقه‌ای اخیر {m['change_5m']:+.2f}% حرکت کرده ({side_fa}) "
         f"و حجم ۵ دقیقه به ${m['vol_5m']:,.0f} رسیده که {m['spike']:.1f} برابر میانگین ۳۰ دقیقه اخیر است. "
         f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، اهمیت این جهش حجم و ریسک ورود (فیک‌اوت/نقدینگی) را بگو."
-    )
-    return call_gemini(prompt)
-
-def get_gradual_gemini_note(t: dict):
-    prompt = (
-        f"ارز {t['symbol']} روی شبکه {t['chain']} در ۱ ساعت اخیر {t['change_1h']:+.1f}% رشد تدریجی داشته. "
-        f"حجم ۲۴ ساعته KCEX برابر ${t['kcex_vol_24h']:,.0f}، "
-        f"نسبت خریداران در ۱ ساعت اخیر {t['buy_ratio_1h']:.0f}% بوده، "
-        f"نقدینگی ${t['liquidity']:,.0f} و مارکت‌کپ ${t['mcap']:,.0f}. "
-        f"در حداکثر ۲ جملهٔ کوتاه و بی‌طرف فارسی، کیفیت این روند برای ادامهٔ رشد و ریسک اصلی آن را بگو."
     )
     return call_gemini(prompt)
 
@@ -296,9 +308,14 @@ def scan_major_assets():
 
             if spike >= MAJOR_MIN_SPIKE and abs(change_5m) >= MAJOR_MIN_CHANGE_5M:
                 alerts.append({
-                    "label": label, "inst_id": inst_id, "kcex_pair": kcex_pair,
-                    "price": c, "change_5m": change_5m, "vol_5m": vol_5m,
-                    "avg_vol": avg_vol, "spike": spike,
+                    "label": label,
+                    "inst_id": inst_id,
+                    "kcex_pair": kcex_pair,
+                    "price": c,
+                    "change_5m": change_5m,
+                    "vol_5m": vol_5m,
+                    "avg_vol": avg_vol,
+                    "spike": spike,
                     "direction": "LONG" if change_5m > 0 else "SHORT",
                 })
         except Exception as e:
@@ -315,7 +332,9 @@ def send_telegram(text: str):
         return
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = urllib.parse.urlencode({
-        "chat_id": chat_id, "text": text, "parse_mode": "HTML",
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
         "disable_web_page_preview": "true",
     }).encode("utf-8")
     req = urllib.request.Request(url, data=payload, method="POST")
@@ -324,189 +343,309 @@ def send_telegram(text: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="KCEX 5m/1h Pump/Dump Radar")
+    parser = argparse.ArgumentParser(description="KCEX 5m Spike + 1h Trend Pump/Dump + Majors Radar")
     parser.add_argument("--chains", nargs="+", default=list(DEFAULT_CHAINS))
-    parser.add_argument("--top", type=int, default=10, help="Max spike alerts to send")
-    parser.add_argument("--top-gradual", type=int, default=5, help="Max gradual alerts to send")
-    parser.add_argument("--send-above", type=float, default=45.0)
+    parser.add_argument("--top", type=int, default=10)
+    parser.add_argument("--send-above", type=float, default=40.0)
+    parser.add_argument("--min-kcex-vol", type=float, default=MIN_KCEX_VOL_24H)
+    parser.add_argument("--refresh-kcex", action="store_true", help="نادیده گرفتن کش و دریافت تازه از CoinGecko")
     parser.add_argument("--telegram", action="store_true")
+    parser.add_argument("--allow-risk-off", action="store_true")
     args, _ = parser.parse_known_args()
 
     allowed_chains = {CHAIN_ALIASES.get(c.lower(), c.lower()) for c in args.chains}
+
     now_iso = datetime.now(timezone.utc).isoformat()
-    print(f"[{now_iso}] شروع اسکن KCEX (جهش ۵دقیقه + روند ۱ساعته) + ارزهای بزرگ و طلا...")
+    print(f"[{now_iso}] شروع اسکن ۵ دقیقه‌ای + روند ۱ ساعته KCEX + ارزهای بزرگ و طلا...")
 
     # 1) اسکن ارزهای بزرگ و طلا
     major_alerts = scan_major_assets()
     print(f"[INFO] تعداد سیگنال ارزهای بزرگ و طلا: {len(major_alerts)}")
     for m in major_alerts:
-        header = "🐋🟢 <b>ورود پول هوشمند (LONG)</b>" if m["direction"] == "LONG" else "🐋🔴 <b>خروج پول هوشمند (SHORT)</b>"
+        is_long = m["direction"] == "LONG"
+        header = "🐋🟢 <b>ورود پول هوشمند (LONG)</b>" if is_long else "🐋🔴 <b>خروج پول هوشمند (SHORT)</b>"
         kcex_url = f"https://www.kcex.com/exchange/{m['kcex_pair']}"
         ai_note = get_major_gemini_note(m)
-        msg = (f"{header}\n\n💎 <b>{m['label']}</b>\n"
-               f"💵 قیمت: <b>${m['price']:,.4f}</b> (۵ دقیقه: <b>{m['change_5m']:+.2f}%</b>)\n"
-               f"🔥 حجم ۵ دقیقه: <b>${m['vol_5m']:,.0f}</b> (جهش <b>{m['spike']:.1f}x</b> نسبت به میانگین ۳۰ دقیقه)\n"
-               f"📊 میانگین ۳۰ دقیقه: <b>${m['avg_vol']:,.0f}</b>\n"
-               f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a>")
-        if ai_note: msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
+        msg = (
+            f"{header}\n\n"
+            f"💎 <b>{m['label']}</b>\n"
+            f"💵 قیمت: <b>${m['price']:,.4f}</b> (۵ دقیقه: <b>{m['change_5m']:+.2f}%</b>)\n"
+            f"🔥 حجم ۵ دقیقه: <b>${m['vol_5m']:,.0f}</b> (جهش <b>{m['spike']:.1f}x</b> نسبت به میانگین ۳۰ دقیقه)\n"
+            f"📊 میانگین ۳۰ دقیقه: <b>${m['avg_vol']:,.0f}</b>\n"
+            f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a>"
+        )
+        if ai_note:
+            msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
+
         if args.telegram:
             try:
                 send_telegram(msg)
-                print(f"[OK] ارسال شد (بزرگ): {m['label']} ({m['direction']} | {m['spike']:.1f}x)")
-            except Exception as e: print(f"[ERR] خطا در ارسال تلگرام برای {m['label']}: {e}")
-        else: print(f"[DRY-RUN MAJOR] {m['label']} | {m['direction']} | {m['spike']:.1f}x")
+                print(f"[OK] ارسال شد به تلگرام (بزرگ): {m['label']} ({m['direction']} | {m['spike']:.1f}x)")
+            except Exception as e:
+                print(f"[ERR] خطا در ارسال تلگرام برای {m['label']}: {e}")
+        else:
+            print(f"[DRY-RUN MAJOR] {m['label']} | {m['direction']} | {m['spike']:.1f}x | {m['change_5m']:+.2f}%")
 
-    # 2) اسکن آلت‌کوین‌های KCEX
-    kcex_tokens = fetch_kcex_tokens()
+    # 2) اسکن آلتکوین‌های KCEX (رادار ۵ دقیقه‌ای + رادار پامپ/دامپ تدریجی ۱ ساعته)
+    kcex_tokens = fetch_kcex_tokens(force_refresh=args.refresh_kcex)
     print(f"[INFO] تعداد کل ارزهای KCEX برای بررسی: {len(kcex_tokens)}")
 
     stats = {
-        "low_kcex_vol_24h": 0, "no_dex_pair": 0, "wrong_chain_or_symbol": 0, "price_diff": 0,
-        "low_vol_5m": 0, "low_spike": 0, "bad_change_5m": 0, "low_txns_or_ratio": 0,
-        "low_liquidity": 0, "bad_mcap": 0, "low_score": 0, "skipped_short_in_uptrend": 0,
+        "low_kcex_vol_24h": 0,
+        "no_dex_pair": 0,
+        "wrong_chain_or_symbol": 0,
+        "price_diff": 0,
+        "low_liquidity": 0,
+        "bad_mcap": 0,
+        "filtered_counter_trend_short": 0,
+        "no_signal": 0,
+        "low_score": 0,
     }
-    spike_candidates = []
-    gradual_candidates = []
+    candidates = []
 
     for sym, info in kcex_tokens.items():
         kcex_vol_24h = float(info.get("vol_24h") or 0)
-        if kcex_vol_24h < MIN_KCEX_VOL_24H:
+        if kcex_vol_24h < args.min_kcex_vol:
             stats["low_kcex_vol_24h"] += 1
             continue
 
         kcex_price = info["price"]
         pairs = fetch_dex_pairs(sym)
         time.sleep(0.22)
+
         if not pairs:
             stats["no_dex_pair"] += 1
             continue
 
-        best_pair = None; best_liq = -1.0; saw_chain_match = False; saw_price_match = False
+        best_pair = None
+        best_liq = -1.0
+        saw_chain_match = False
+        saw_price_match = False
+
         for p in pairs:
             chain = (p.get("chainId") or "").lower()
-            if (p.get("baseToken", {}).get("symbol") or "").upper() != sym or chain not in allowed_chains:
+            base_sym = (p.get("baseToken", {}).get("symbol") or "").upper()
+            if base_sym != sym or chain not in allowed_chains:
                 continue
             saw_chain_match = True
-            try: dex_price = float(p.get("priceUsd") or 0)
-            except (TypeError, ValueError): continue
-            if dex_price <= 0 or abs(dex_price - kcex_price) / kcex_price > MAX_PRICE_DIFF:
+
+            try:
+                dex_price = float(p.get("priceUsd") or 0)
+            except (TypeError, ValueError):
+                dex_price = 0.0
+            if dex_price <= 0:
+                continue
+
+            liq = float((p.get("liquidity") or {}).get("usd") or 0)
+            chg_obj_tmp = p.get("priceChange") or {}
+            chg_1h_tmp = abs(float(chg_obj_tmp.get("h1") or 0))
+            chg_24h_tmp = abs(float(chg_obj_tmp.get("h24") or 0))
+            diff = abs(dex_price - kcex_price) / kcex_price
+            is_fast_pump = (
+                dex_price > kcex_price
+                and liq >= PUMP_DIFF_MIN_LIQ
+                and (chg_1h_tmp >= 25.0 or chg_24h_tmp >= 40.0)
+            )
+            max_allowed_diff = PUMP_MAX_PRICE_DIFF if is_fast_pump else MAX_PRICE_DIFF
+            if diff > max_allowed_diff:
                 continue
             saw_price_match = True
-            liq = float((p.get("liquidity") or {}).get("usd") or 0)
+
             if liq > best_liq:
-                best_liq = liq; best_pair = p
+                best_liq = liq
+                best_pair = p
 
-        if not saw_chain_match: stats["wrong_chain_or_symbol"] += 1; continue
-        if not saw_price_match or not best_pair: stats["price_diff"] += 1; continue
+        if not saw_chain_match:
+            stats["wrong_chain_or_symbol"] += 1
+            continue
+        if not saw_price_match or not best_pair:
+            stats["price_diff"] += 1
+            continue
 
-        # --- DATA EXTRACTION FOR THE WINNING PAIR ---
         liquidity = float((best_pair.get("liquidity") or {}).get("usd") or 0)
+        if liquidity < MIN_LIQUIDITY:
+            stats["low_liquidity"] += 1
+            continue
+
         mcap = float(best_pair.get("marketCap") or best_pair.get("fdv") or 0)
+        if mcap < MIN_MCAP or mcap > MAX_MCAP:
+            stats["bad_mcap"] += 1
+            continue
 
-        # --- BRANCH 1: GRADUAL PUMP CHECK (H1) ---
-        change_1h = float((best_pair.get("priceChange") or {}).get("h1") or 0)
-        if liquidity >= MIN_LIQUIDITY and MIN_MCAP <= mcap <= MAX_MCAP and change_1h >= MIN_CHANGE_1H_GRADUAL:
-            txns_1h = (best_pair.get("txns") or {}).get("h1") or {}
-            buys_1h = int(txns_1h.get("buys") or 0)
-            sells_1h = int(txns_1h.get("sells") or 0)
-            total_txns_1h = buys_1h + sells_1h
-            buy_ratio_1h = (buys_1h / total_txns_1h * 100.0) if total_txns_1h > 0 else 0.0
-            if buy_ratio_1h >= MIN_BUY_RATIO_1H_GRADUAL:
-                gradual_candidates.append({
-                    "symbol": sym, "chain": (best_pair.get("chainId") or "").lower(),
-                    "address": best_pair.get("baseToken", {}).get("address") or "",
-                    "price": float(best_pair.get("priceUsd") or kcex_price),
-                    "kcex_vol_24h": kcex_vol_24h, "change_1h": change_1h,
-                    "buys_1h": buys_1h, "sells_1h": sells_1h, "buy_ratio_1h": buy_ratio_1h,
-                    "liquidity": liquidity, "mcap": mcap, "url": best_pair.get("url") or "",
-                })
-
-        # --- BRANCH 2: SPIKE PUMP/DUMP CHECK (M5) ---
-        vol_obj = best_pair.get("volume") or {}; vol_5m = float(vol_obj.get("m5") or 0)
-        if vol_5m < MIN_VOL_5M: stats["low_vol_5m"] += 1; continue
-        avg_5m = (float(vol_obj.get("h1") or 0) / 12.0) if float(vol_obj.get("h1") or 0) > 0 else 0.0
+        vol_obj = best_pair.get("volume") or {}
+        vol_5m = float(vol_obj.get("m5") or 0)
+        vol_1h = float(vol_obj.get("h1") or 0)
+        avg_5m = (vol_1h / 12.0) if vol_1h > 0 else 0.0
         spike = (vol_5m / avg_5m) if avg_5m > 0 else 0.0
-        if spike < MIN_VOL_SPIKE: stats["low_spike"] += 1; continue
 
-        change_5m = float((best_pair.get("priceChange") or {}).get("m5") or 0)
-        direction = "LONG" if change_5m > 0 else "SHORT"
-        
-        min_change_req, min_ratio_req = MIN_CHANGE_5M, MIN_DOMINANT_RATIO
-        if direction == "SHORT" and change_1h > UPTREND_THRESHOLD_H1:
-            min_change_req = STRICT_MIN_CHANGE_5M_SHORT
-            min_ratio_req = STRICT_MIN_SELL_RATIO_SHORT
-            stats["skipped_short_in_uptrend"] += 1
-
-        if abs(change_5m) < min_change_req or abs(change_5m) > MAX_CHANGE_5M:
-            stats["bad_change_5m"] += 1; continue
+        chg_obj = best_pair.get("priceChange") or {}
+        change_5m = float(chg_obj.get("m5") or 0)
+        change_1h = float(chg_obj.get("h1") or 0)
+        change_24h = float(chg_obj.get("h24") or 0)
 
         txns_5m = (best_pair.get("txns") or {}).get("m5") or {}
-        buys_5m, sells_5m = int(txns_5m.get("buys") or 0), int(txns_5m.get("sells") or 0)
-        total_txns = buys_5m + sells_5m
-        buy_ratio = (buys_5m / total_txns * 100.0) if total_txns > 0 else 0.0
-        dominant_ratio = buy_ratio if direction == "LONG" else 100.0 - buy_ratio
-        if total_txns < MIN_TXNS_5M or dominant_ratio < min_ratio_req:
-            stats["low_txns_or_ratio"] += 1; continue
+        buys_5m = int(txns_5m.get("buys") or 0)
+        sells_5m = int(txns_5m.get("sells") or 0)
+        total_txns_5m = buys_5m + sells_5m
+        buy_ratio_5m = (buys_5m / total_txns_5m * 100.0) if total_txns_5m > 0 else 0.0
+        sell_ratio_5m = 100.0 - buy_ratio_5m if total_txns_5m > 0 else 0.0
 
-        if liquidity < MIN_LIQUIDITY: stats["low_liquidity"] += 1; continue
-        if not (MIN_MCAP <= mcap <= MAX_MCAP): stats["bad_mcap"] += 1; continue
+        txns_1h = (best_pair.get("txns") or {}).get("h1") or {}
+        buys_1h = int(txns_1h.get("buys") or 0)
+        sells_1h = int(txns_1h.get("sells") or 0)
+        total_txns_1h = buys_1h + sells_1h
+        buy_ratio_1h = (buys_1h / total_txns_1h * 100.0) if total_txns_1h > 0 else 0.0
+        sell_ratio_1h = 100.0 - buy_ratio_1h if total_txns_1h > 0 else 0.0
 
-        score = score_candidate(vol_5m, spike, abs(change_5m), dominant_ratio, liquidity)
-        if score < args.send_above: stats["low_score"] += 1; continue
+        # ---- بررسی مسیر ۱: رادار جهش ۵ دقیقه‌ای (SPIKE) ----
+        matched = None
+        abs_chg_5m = abs(change_5m)
+        if (
+            vol_5m >= MIN_VOL_5M
+            and spike >= MIN_VOL_SPIKE
+            and MIN_CHANGE_5M <= abs_chg_5m <= MAX_CHANGE_5M
+            and total_txns_5m >= MIN_TXNS_5M
+        ):
+            direction = "LONG" if change_5m > 0 else "SHORT"
+            dom_ratio = buy_ratio_5m if direction == "LONG" else sell_ratio_5m
 
-        spike_candidates.append({
-            "symbol": sym, "direction": direction, "chain": (best_pair.get("chainId") or "").lower(),
+            # فیلتر ضد دامپِ کاذب در میانهٔ روند صعودی قوی
+            in_uptrend = (change_1h >= COUNTER_TREND_H1_TH) or (change_24h >= COUNTER_TREND_H24_TH)
+            if direction == "SHORT" and in_uptrend:
+                if (
+                    abs_chg_5m < COUNTER_SHORT_MIN_CHG
+                    or spike < COUNTER_SHORT_MIN_SPIKE
+                    or sell_ratio_5m < COUNTER_SHORT_MIN_SELL
+                ):
+                    stats["filtered_counter_trend_short"] += 1
+                    direction = None
+
+            if direction and dom_ratio >= MIN_DOMINANT_RATIO:
+                score = score_candidate(vol_5m, spike, abs_chg_5m, dom_ratio, liquidity)
+                matched = {
+                    "mode": "SPIKE",
+                    "direction": direction,
+                    "score": score,
+                }
+
+        # ---- بررسی مسیر ۲: رادار پامپ/دامپ تدریجی ۱ ساعته (TREND) ----
+        if not matched and ENABLE_TREND_RADAR:
+            abs_chg_1h = abs(change_1h)
+            if (
+                vol_1h >= TREND_MIN_VOL_1H
+                and TREND_MIN_CHANGE_1H <= abs_chg_1h <= TREND_MAX_CHANGE_1H
+                and total_txns_1h >= TREND_MIN_TXNS_1H
+            ):
+                t_dir = "LONG" if change_1h > 0 else "SHORT"
+                dom_ratio_1h = buy_ratio_1h if t_dir == "LONG" else sell_ratio_1h
+                if dom_ratio_1h >= TREND_MIN_RATIO_1H:
+                    score = score_trend_candidate(vol_1h, abs_chg_1h, dom_ratio_1h, liquidity)
+                    matched = {
+                        "mode": "TREND",
+                        "direction": t_dir,
+                        "score": score,
+                    }
+
+        if not matched:
+            stats["no_signal"] += 1
+            continue
+
+        if matched["score"] < args.send_above:
+            stats["low_score"] += 1
+            continue
+
+        candidates.append({
+            "symbol": sym,
+            "mode": matched["mode"],
+            "direction": matched["direction"],
+            "chain": (best_pair.get("chainId") or "").lower(),
             "address": best_pair.get("baseToken", {}).get("address") or "",
             "price": float(best_pair.get("priceUsd") or kcex_price),
-            "kcex_vol_24h": kcex_vol_24h, "vol_5m": vol_5m, "spike": spike, "change_5m": change_5m,
-            "buys_5m": buys_5m, "sells_5m": sells_5m, "buy_ratio": buy_ratio,
-            "liquidity": liquidity, "mcap": mcap, "score": score, "url": best_pair.get("url") or "",
+            "kcex_vol_24h": kcex_vol_24h,
+            "vol_5m": vol_5m,
+            "vol_1h": vol_1h,
+            "spike": spike,
+            "change_5m": change_5m,
+            "change_1h": change_1h,
+            "change_24h": change_24h,
+            "buys_5m": buys_5m,
+            "sells_5m": sells_5m,
+            "buy_ratio_5m": buy_ratio_5m,
+            "sell_ratio_5m": sell_ratio_5m,
+            "buys_1h": buys_1h,
+            "sells_1h": sells_1h,
+            "buy_ratio_1h": buy_ratio_1h,
+            "sell_ratio_1h": sell_ratio_1h,
+            "liquidity": liquidity,
+            "mcap": mcap,
+            "score": matched["score"],
+            "url": best_pair.get("url") or "",
         })
 
-    # --- SEND ALERTS ---
-    # 1. Gradual Pump Alerts
-    gradual_candidates.sort(key=lambda x: x["change_1h"], reverse=True)
-    print(f"\n[INFO] تعداد نامزدهای رادار تدریجی (۱ساعته): {len(gradual_candidates)}")
-    for t in gradual_candidates[:args.top_gradual]:
-        kcex_url, sec_url, sec_name = f"https://www.kcex.com/exchange/{t['symbol']}_USDT", "", ""
-        if t['chain'] == "solana": sec_url, sec_name = f"https://rugcheck.xyz/tokens/{t['address']}", "RugCheck"
-        else: sec_url, sec_name = f"https://tokensniffer.com/token/{t['chain']}/{t['address']}", "TokenSniffer"
-        ai_note = get_gradual_gemini_note(t)
-        msg = (f"📈🟢 <b>رادار پامپ تدریجی (LONG)</b>\n\n"
-               f"🪙 <b>{t['symbol']}</b> ({t['chain'].upper()})\n"
-               f"💵 قیمت: <b>${t['price']:.6g}</b> (۱ ساعت: <b>{t['change_1h']:+.1f}%</b>)\n"
-               f"📈 حجم ۲۴ساعته KCEX: <b>${t['kcex_vol_24h']:,.0f}</b>\n"
-               f"🟢 خریداران ۱ ساعت اخیر: <b>{t['buy_ratio_1h']:.0f}%</b> ({t['buys_1h']}/{t['sells_1h']})\n"
-               f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b>\n"
-               f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
-               f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a> | 🔗 <a href=\"{t['url']}\">DexScreener</a> | 🛡️ <a href=\"{sec_url}\">{sec_name}</a>")
-        if ai_note: msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
-        if args.telegram: send_telegram(msg); print(f"[OK] ارسال شد (تدریجی): {t['symbol']}")
-        else: print(f"[DRY-RUN GRADUAL] {t['symbol']} | +{t['change_1h']:.1f}% in 1h")
+    candidates.sort(key=lambda x: x["score"], reverse=True)
+    top_list = candidates[: args.top]
 
-    # 2. Spike Pump/Dump Alerts
-    spike_candidates.sort(key=lambda x: x["score"], reverse=True)
-    print(f"\n[INFO] تعداد نامزدهای رادار جهش (۵دقیقه): {len(spike_candidates)}")
-    print("[STATS] آمار رد شدن ارزها:", json.dumps(stats, ensure_ascii=False, indent=2))
-    for t in spike_candidates[:args.top]:
-        kcex_url, sec_url, sec_name = f"https://www.kcex.com/exchange/{t['symbol']}_USDT", "", ""
-        if t['chain'] == "solana": sec_url, sec_name = f"https://rugcheck.xyz/tokens/{t['address']}", "RugCheck"
-        else: sec_url, sec_name = f"https://tokensniffer.com/token/{t['chain']}/{t['address']}", "TokenSniffer"
+    print(f"[INFO] تعداد ارزهای واجد شرایط در KCEX: {len(candidates)}")
+    print("[STATS] آمار رد شدن ارزها:", json.dumps(stats, ensure_ascii=False))
+
+    for t in top_list:
+        kcex_url = f"https://www.kcex.com/exchange/{t['symbol']}_USDT"
+        if t["chain"] == "solana":
+            sec_url = f"https://rugcheck.xyz/tokens/{t['address']}"
+            sec_name = "RugCheck"
+        else:
+            sec_url = f"https://tokensniffer.com/token/{t['chain']}/{t['address']}"
+            sec_name = "TokenSniffer"
+
         is_long = t["direction"] == "LONG"
-        header = "🚨🟢 <b>رادار پامپ / ورود پول (LONG)</b>" if is_long else "🚨🔴 <b>رادار دامپ / خروج پول (SHORT)</b>"
-        ratio_text = f"{t['buy_ratio']:.0f}% خرید" if is_long else f"{100-t['buy_ratio']:.0f}% فروش"
+        if t["mode"] == "TREND":
+            header = (
+                "📈🟢 <b>رادار پامپ تدریجی ۱ ساعته KCEX (LONG)</b>"
+                if is_long
+                else "📉🔴 <b>رادار ریزش تدریجی ۱ ساعته KCEX (SHORT)</b>"
+            )
+            txns_line = (
+                f"🟢/🔴 خرید و فروش ۱ ساعت: <b>{t['buys_1h']} / {t['sells_1h']}</b> "
+                f"({t['buy_ratio_1h']:.0f}% خرید)" if is_long
+                else f"🟢/🔴 خرید و فروش ۱ ساعت: <b>{t['buys_1h']} / {t['sells_1h']}</b> "
+                f"({t['sell_ratio_1h']:.0f}% فروش)"
+            )
+        else:
+            header = (
+                "🚨🟢 <b>رادار پامپ / ورود پول KCEX (LONG)</b>"
+                if is_long
+                else "🚨🔴 <b>رادار دامپ / خروج پول KCEX (SHORT)</b>"
+            )
+            ratio_text = f"{t['buy_ratio_5m']:.0f}% خرید" if is_long else f"{t['sell_ratio_5m']:.0f}% فروش"
+            txns_line = f"🟢/🔴 خرید و فروش ۵ دقیقه: <b>{t['buys_5m']} / {t['sells_5m']}</b> ({ratio_text})"
+
         ai_note = get_gemini_note(t)
-        msg = (f"{header}\n\n"
-               f"🪙 <b>{t['symbol']}</b> ({t['chain'].upper()}) | امتیاز: <b>{t['score']}/100</b>\n"
-               f"💵 قیمت: <b>${t['price']:.6g}</b> (۵ دقیقه: <b>{t['change_5m']:+.1f}%</b>)\n"
-               f"🔥 حجم ۵ دقیقه: <b>${t['vol_5m']:,.0f}</b> (جهش <b>{t['spike']:.1f}x</b>)\n"
-               f"📈 حجم ۲۴ساعته KCEX: <b>${t['kcex_vol_24h']:,.0f}</b>\n"
-               f"🟢/🔴 خرید و فروش ۵ دقیقه: <b>{t['buys_5m']} / {t['sells_5m']}</b> ({ratio_text})\n"
-               f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b> | 📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
-               f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a> | 🔗 <a href=\"{t['url']}\">DexScreener</a> | 🛡️ <a href=\"{sec_url}\">{sec_name}</a>")
-        if ai_note: msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
-        if args.telegram: send_telegram(msg); print(f"[OK] ارسال شد (جهش): {t['symbol']} ({t['direction']} | {t['score']})")
-        else: print(f"[DRY-RUN SPIKE] {t['symbol']} | {t['direction']} | score={t['score']}")
+        msg = (
+            f"{header}\n\n"
+            f"🪙 <b>{t['symbol']}</b> ({t['chain'].upper()}) | امتیاز: <b>{t['score']}/100</b>\n"
+            f"💵 قیمت: <b>${t['price']:.6g}</b>\n"
+            f"📊 تغییرات: ۵دقیقه <b>{t['change_5m']:+.1f}%</b> | ۱ساعت <b>{t['change_1h']:+.1f}%</b> | ۲۴ساعت <b>{t['change_24h']:+.1f}%</b>\n"
+            f"🔥 حجم ۵ دقیقه: <b>${t['vol_5m']:,.0f}</b> (جهش <b>{t['spike']:.1f}x</b>) | حجم ۱ ساعت: <b>${t['vol_1h']:,.0f}</b>\n"
+            f"📈 حجم ۲۴ساعته KCEX: <b>${t['kcex_vol_24h']:,.0f}</b>\n"
+            f"{txns_line}\n"
+            f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b>\n"
+            f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
+            f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a> | 🔗 <a href=\"{t['url']}\">DexScreener</a> | 🛡️ <a href=\"{sec_url}\">{sec_name}</a>"
+        )
+        if ai_note:
+            msg += f"\n\n🤖 <b>تحلیل کوتاه:</b>\n{ai_note}"
+
+        if args.telegram:
+            try:
+                send_telegram(msg)
+                print(f"[OK] ارسال شد به تلگرام: {t['symbol']} ({t['mode']} {t['direction']} | امتیاز {t['score']})")
+            except Exception as e:
+                print(f"[ERR] خطا در ارسال تلگرام برای {t['symbol']}: {e}")
+        else:
+            print(
+                f"[DRY-RUN] {t['symbol']} | {t['mode']} {t['direction']} | score={t['score']} | "
+                f"vol5m=${t['vol_5m']:,.0f} | 5m={t['change_5m']:+.1f}% | 1h={t['change_1h']:+.1f}%"
+            )
 
 
 if __name__ == "__main__":
