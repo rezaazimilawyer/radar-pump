@@ -69,33 +69,36 @@ DEX_MIN_INTERVAL = 0.28      # ~210 req/min (زیر سقف 300 req/min در DexS
 GECKO_MULTI_BATCH = 30       # سقف استعلام دسته‌ای GeckoTerminal در هر درخواست
 GECKO_PAGE_DELAY = 6.2       # رعایت محدودیت ~10 req/min در API عمومی GeckoTerminal
 
-# --- فیلترهای رادار لحظه‌ای ۵ دقیقه‌ای (SPIKE - شکار ابتدای حرکت + پول واقعی) ---
+# --- فیلترهای رادار لحظه‌ای ۵ دقیقه‌ای (SPIKE - شکار ابتدای حرکت + پول واقعی/نهنگ) ---
 MIN_VOL_5M = 2_000           # حداقل ۲,۰۰۰ دلار حجم واقعی در ۵ دقیقه
 MIN_VOL_SPIKE = 2.0          # حداقل ۲.۰ برابر میانگین ۵ دقیقه‌ایِ ۵۵ دقیقهٔ قبل
-MIN_CHANGE_5M = 1.2          # حداقل ±۱.۲٪ تغییر قیمت در ۵ دقیقه (گرفتن اول حرکت)
+MIN_CHANGE_5M = 0.9          # حداقل ±۰.۹٪ تغییر قیمت در ۵ دقیقه (گرفتن اول حرکت)
 MAX_CHANGE_5M = 18.0         # حداکثر ±۱۸٪ در ۵ دقیقه (جلوگیری از ورود روی کندل منفجرشده)
-SPIKE_MAX_PRIOR_1H = 12.0    # اگر پیش از این کندل در ۱ ساعت بیش از ±۱۲٪ رفته باشد، دیگر اول حرکت نیست
-MIN_DOMINANT_RATIO = 55.0    # حداقل ۵۵٪ خرید (برای لانگ) یا ۵۵٪ فروش (برای شورت)
-WHALE_OVERRIDE_AVG_TRADE = 500.0  # اگر میانگین هر معامله >= ۵۰۰ دلار با حرکت >= ۲٪ و جهش >= ۲.۵x باشد، فیلتر تعدادی ملایم‌تر می‌شود
-MIN_TXNS_5M = 10             # حداقل ۱۰ معامله در ۵ دقیقه
-MIN_AVG_TRADE_5M = 120.0     # حداقل ۱۲۰ دلار میانگین ارزش هر معامله (حذف معاملات ریز رباتی)
+SPIKE_MAX_PRIOR_1H = 14.0    # اگر پیش از این کندل در ۱ ساعت بیش از ±۱۴٪ رفته باشد، دیگر اول حرکت نیست
+MIN_DOMINANT_RATIO = 54.0    # حداقل ۵۴٪ خرید (برای لانگ) یا ۵۴٪ فروش (برای شورت)
+WHALE_OVERRIDE_AVG_TRADE = 350.0  # اگر میانگین هر معامله >= ۳۵۰ دلار با حجم >= ۵k، جهش >= ۲.۵x و حرکت >= ۰.۷٪ باشد، به‌عنوان پول سنگین پذیرفته می‌شود
+WHALE_MIN_VOL_5M = 5_000
+WHALE_MIN_SPIKE = 2.5
+WHALE_MIN_CHANGE_5M = 0.7
+MIN_TXNS_5M = 7              # حداقل ۷ معامله در ۵ دقیقه (در حالت نهنگ با >=۳ معامله هم‌جهت هم پذیرفته می‌شود)
+MIN_AVG_TRADE_5M = 65.0      # حداقل ۶۵ دلار میانگین ارزش هر معامله (متعادل برای DEXها + حذف اسپم ریز)
 
 # --- فیلترهای رادار پامپ/ریزش تدریجی ۳۰ دقیقه‌ای (TREND 30m با دیتای واقعی GeckoTerminal) ---
 ENABLE_TREND_RADAR = True
-TREND_MIN_CHANGE_30M = 3.5   # حداقل ±۳.۵٪ تغییر قیمت در ۳۰ دقیقه اخیر (تشخیص زودتر روند)
+TREND_MIN_CHANGE_30M = 2.8   # حداقل ±۲.۸٪ تغییر قیمت در ۳۰ دقیقه اخیر (تشخیص زودتر روند)
 TREND_MAX_CHANGE_30M = 25.0  # حداکثر ±۲۵٪ (جلوگیری از تعقیب قله/کف اشباع)
 TREND_MAX_PRIOR_1H = 22.0    # جلوگیری از ارسال روند وقتی ارز در ۱ ساعت اخیر بیش از ±۲۲٪ رفته است
-TREND_MIN_VOL_30M = 15_000   # حداقل ۱۵ هزار دلار حجم در ۳۰ دقیقه اخیر
-TREND_MIN_TXNS_30M = 20      # حداقل ۲۰ معامله در ۳۰ دقیقه اخیر
-TREND_MIN_AVG_TRADE_30M = 100.0  # حداقل ۱۰۰ دلار میانگین هر معامله در ۳۰ دقیقه (حذف چرخش رباتی)
-TREND_MIN_TRADERS_30M = 10   # حداقل ۱۰ کیف‌پول یکتا (خریدار+فروشنده) در ۳۰ دقیقه
-TREND_MIN_DOM_TRADERS_30M = 4  # حداقل ۴ معامله‌گر یکتا در سمت غالب (ضد تک‌کیف‌پول/wash)
-TREND_MIN_RATIO_30M = 56.0   # حداقل ۵۶٪ خرید (یا فروش) در ۳۰ دقیقه اخیر
-TREND_MIN_RATIO_15M = 53.0   # حداقل ۵۳٪ همسویی سفارش در ۱۵ دقیقه اخیر
-TREND_MIN_VOL_5M = 1_000     # حجم ۵ دقیقهٔ اخیر نباید خشک شده باشد
-TREND_MIN_SPIKE_30M = 0.90   # فعالیت ۵ دقیقه اخیر >= ۰.۹۰ برابر میانگین ۵ دقیقه‌ای ۳۰ دقیقه
-TREND_ALIGN_MIN_5M = 0.25    # کندل ۵ دقیقه‌ای نباید برخلاف جهت سیگنال باشد (رفع سیگنال دیر مثل +1% روی SHORT)
-TREND_ALIGN_MIN_15M = 0.75   # همسویی ۱۵ دقیقه‌ای برای تایید ادامهٔ موج
+TREND_MIN_VOL_30M = 10_000   # حداقل ۱۰ هزار دلار حجم در ۳۰ دقیقه اخیر
+TREND_MIN_TXNS_30M = 15      # حداقل ۱۵ معامله در ۳۰ دقیقه اخیر
+TREND_MIN_AVG_TRADE_30M = 60.0  # حداقل ۶۰ دلار میانگین هر معامله در ۳۰ دقیقه
+TREND_MIN_TRADERS_30M = 8    # حداقل ۸ کیف‌پول یکتا (خریدار+فروشنده) در ۳۰ دقیقه
+TREND_MIN_DOM_TRADERS_30M = 3  # حداقل ۳ معامله‌گر یکتا در سمت غالب (ضد تک‌کیف‌پول/wash)
+TREND_MIN_RATIO_30M = 54.0   # حداقل ۵۴٪ خرید (یا فروش) در ۳۰ دقیقه اخیر
+TREND_MIN_RATIO_15M = 52.0   # حداقل ۵۲٪ همسویی سفارش در ۱۵ دقیقه اخیر
+TREND_MIN_VOL_5M = 500       # حداقل حجم ۵ دقیقهٔ اخیر برای زنده بودن موج
+TREND_MIN_SPIKE_30M = 0.65   # فعالیت ۵ دقیقه اخیر >= ۰.۶۵ برابر میانگین ۵ دقیقه‌ای ۳۰ دقیقه (اجازهٔ استراحت جزئی)
+TREND_MAX_COUNTER_5M = 0.40  # در ۵ دقیقهٔ اخیر نباید بیش از ۰.۴٪ خلاف جهت روند برگشته باشد
+TREND_ALIGN_MIN_15M = 0.50   # همسویی ۱۵ دقیقه‌ای برای تایید ادامهٔ موج
 
 # --- فیلترهای ضد دامپ و ضد پامپِ کاذب (متقارن برای SHORT و LONG) ---
 COUNTER_TREND_H1_TH = 4.0    # اگر ۱ ساعته >= +۴٪ یا ۲۴ ساعته >= +۱۵٪ بود، شرط SHORT سخت‌تر می‌شود
@@ -125,7 +128,7 @@ MAJOR_ASSETS = [
     ("XAUT (طلا)", "XAUT-USDT", "XAUT_USDT"),
 ]
 MAJOR_LOOKBACK_CANDLES = 6   # میانگین ۳۰ دقیقه اخیر (۶ کندل ۵ دقیقه‌ای)
-MAJOR_MIN_SPIKE = 3.0        # حداقل ۳ برابر میانگین ۳۰ دقیقه
+MAJOR_MIN_SPIKE = 2.5        # حداقل ۲.۵ برابر میانگین ۳۰ دقیقه
 MAJOR_MIN_CHANGE_5M = 0.35   # حداقل ±۰.۳۵٪ حرکت قیمت در ۵ دقیقه
 
 HEADERS = {
@@ -653,20 +656,29 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
     abs_chg_5m = abs(change_5m)
     avg_trade_5m = (vol_5m / total_txns_5m) if total_txns_5m > 0 else 0.0
 
-    # ---- مسیر ۱: رادار جهش ۵ دقیقه‌ای (SPIKE) ----
-    if (
+    # ---- مسیر ۱: رادار جهش ۵ دقیقه‌ای (SPIKE + تشخیص پول سنگین/نهنگ) ----
+    normal_spike_gate = (
         vol_5m >= MIN_VOL_5M
         and spike >= MIN_VOL_SPIKE
         and MIN_CHANGE_5M <= abs_chg_5m <= MAX_CHANGE_5M
         and total_txns_5m >= MIN_TXNS_5M
-    ):
+    )
+    whale_spike_gate = (
+        avg_trade_5m >= WHALE_OVERRIDE_AVG_TRADE
+        and vol_5m >= WHALE_MIN_VOL_5M
+        and spike >= WHALE_MIN_SPIKE
+        and WHALE_MIN_CHANGE_5M <= abs_chg_5m <= MAX_CHANGE_5M
+        and total_txns_5m >= 3
+    )
+
+    if normal_spike_gate or whale_spike_gate:
         direction = "LONG" if change_5m > 0 else "SHORT"
         dom_ratio = buy_ratio_5m if direction == "LONG" else sell_ratio_5m
         dom_txns = buys_5m if direction == "LONG" else sells_5m
         prior_move_1h = change_1h - change_5m
 
         # حذف معاملات ریز رباتی و جلوگیری از ورود دیرهنگام روی موجی که قبلاً در ۱ ساعت اخیر کشیده شده
-        if avg_trade_5m < MIN_AVG_TRADE_5M:
+        if not whale_spike_gate and avg_trade_5m < MIN_AVG_TRADE_5M:
             rejected_reason = "filtered_bot_size"
             direction = None
         elif (direction == "LONG" and prior_move_1h > SPIKE_MAX_PRIOR_1H) or (
@@ -687,22 +699,34 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                 rejected_reason = "filtered_counter_trend"
                 direction = None
 
-        # پذیرش پول سنگین واقعی (حتی اگر تعداد تراکنش‌های خرد طرف مقابل زیاد باشد)
+        # پذیرش پول سنگین واقعی (حتی با تعداد معامله کمتر یا حضور معاملات خرد طرف مقابل)
         whale_flow_ok = (
-            avg_trade_5m >= WHALE_OVERRIDE_AVG_TRADE
-            and vol_5m >= 5_000
-            and spike >= 2.5
-            and abs_chg_5m >= 2.0
+            whale_spike_gate
             and dom_txns >= 3
-            and dom_ratio >= 35.0
+            and dom_ratio >= 40.0
         )
-        if direction and (dom_ratio >= MIN_DOMINANT_RATIO or whale_flow_ok):
-            score = score_candidate(vol_5m, spike, abs_chg_5m, max(dom_ratio, 55.0 if whale_flow_ok else dom_ratio), liquidity, avg_trade_5m)
-            matched = {
-                "mode": "SPIKE",
-                "direction": direction,
-                "score": score,
-            }
+        if direction:
+            if dom_ratio >= MIN_DOMINANT_RATIO or whale_flow_ok:
+                is_whale_signal = whale_flow_ok or (
+                    avg_trade_5m >= WHALE_OVERRIDE_AVG_TRADE
+                    and vol_5m >= WHALE_MIN_VOL_5M
+                    and spike >= WHALE_MIN_SPIKE
+                )
+                score = score_candidate(
+                    vol_5m,
+                    spike,
+                    abs_chg_5m,
+                    max(dom_ratio, 55.0 if whale_flow_ok else dom_ratio),
+                    liquidity,
+                    avg_trade_5m,
+                )
+                matched = {
+                    "mode": "WHALE" if is_whale_signal else "SPIKE",
+                    "direction": direction,
+                    "score": score,
+                }
+            else:
+                rejected_reason = rejected_reason or "filtered_weak_flow"
 
     # ---- مسیر ۲: رادار پامپ/ریزش تدریجی ۳۰ دقیقه‌ای (TREND 30m) ----
     gt = gt_data or {}
@@ -764,24 +788,27 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                 return None
 
             if t_dir:
-                # همسویی مومنتوم ۵ دقیقه و ۱۵ دقیقه + جریان سفارش ۱۵ دقیقه: جلوگیری از سیگنال دیر هنگام برگشت موج
+                # همسویی مومنتوم ۱۵ دقیقه + جلوگیری از برگشت تند ۵ دقیقه‌ای (با اجازهٔ استراحت جزئی بین موج)
                 flow_15m_ok = (
-                    total_txns_15m < 6
+                    total_txns_15m < 5
                     or (t_dir == "LONG" and buy_ratio_15m >= TREND_MIN_RATIO_15M)
                     or (t_dir == "SHORT" and sell_ratio_15m >= TREND_MIN_RATIO_15M)
                 )
-                momentum_aligned = flow_15m_ok and (
+                flow_5m_ok = (
+                    total_txns_5m < 4
+                    or (t_dir == "LONG" and buy_ratio_5m >= 42.0)
+                    or (t_dir == "SHORT" and sell_ratio_5m >= 42.0)
+                )
+                momentum_aligned = flow_15m_ok and flow_5m_ok and (
                     (
                         t_dir == "LONG"
-                        and change_5m >= TREND_ALIGN_MIN_5M
+                        and change_5m >= -TREND_MAX_COUNTER_5M
                         and change_15m >= TREND_ALIGN_MIN_15M
-                        and buy_ratio_5m >= 50.0
                     )
                     or (
                         t_dir == "SHORT"
-                        and change_5m <= -TREND_ALIGN_MIN_5M
+                        and change_5m <= TREND_MAX_COUNTER_5M
                         and change_15m <= -TREND_ALIGN_MIN_15M
-                        and sell_ratio_5m >= 50.0
                     )
                 )
                 if not momentum_aligned:
@@ -792,9 +819,9 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                         (t_dir == "LONG" and (change_24h <= -20.0 or change_1h <= -8.0))
                         or (t_dir == "SHORT" and (change_24h >= 25.0 or change_1h >= 10.0))
                     )
-                    min_chg_req = 5.5 if strong_opp else TREND_MIN_CHANGE_30M
-                    min_rat_req = 58.0 if strong_opp else TREND_MIN_RATIO_30M
-                    min_spk_req = 1.1 if strong_opp else TREND_MIN_SPIKE_30M
+                    min_chg_req = 4.8 if strong_opp else TREND_MIN_CHANGE_30M
+                    min_rat_req = 57.0 if strong_opp else TREND_MIN_RATIO_30M
+                    min_spk_req = 0.85 if strong_opp else TREND_MIN_SPIKE_30M
 
                     if abs_chg_30m >= min_chg_req and dom_ratio_30m >= min_rat_req and spike_30m >= min_spk_req:
                         score = score_trend_candidate(
@@ -807,6 +834,8 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                         }
                     elif strong_opp:
                         rejected_reason = "filtered_counter_trend"
+                    else:
+                        rejected_reason = rejected_reason or "filtered_weak_flow"
 
     if not matched:
         stats[rejected_reason or "no_signal"] += 1
@@ -904,6 +933,7 @@ def main():
         "filtered_late_move": 0,
         "filtered_counter_trend": 0,
         "filtered_stale_trend": 0,
+        "filtered_weak_flow": 0,
         "filtered_btc_risk_off": 0,
         "no_signal": 0,
         "low_score": 0,
@@ -1002,12 +1032,12 @@ def main():
         }
         pre_candidates.append(item)
 
-        # پیش‌فیلتر بدون خطا قبل از استعلام دسته‌ای GeckoTerminal برای دریافت دیتای دقیق 30m
-        is_5m_aligned = (
-            (change_5m >= TREND_ALIGN_MIN_5M and buy_ratio_5m >= 50.0)
-            or (change_5m <= -TREND_ALIGN_MIN_5M and sell_ratio_5m >= 50.0)
+        # پیش‌فیلتر برای استعلام دسته‌ای GeckoTerminal (اجازهٔ مکث جزئی ۵ دقیقه‌ای در روندهای ۱ ساعته فعال)
+        is_5m_not_reversed = (
+            abs(change_5m) >= 0.20
+            or abs(change_1h) >= 2.0
         )
-        if ENABLE_TREND_RADAR and pair_address and vol_1h >= TREND_MIN_VOL_30M and vol_5m >= TREND_MIN_VOL_5M and is_5m_aligned:
+        if ENABLE_TREND_RADAR and pair_address and vol_1h >= TREND_MIN_VOL_30M and vol_5m >= TREND_MIN_VOL_5M and is_5m_not_reversed:
             gecko_targets.append((chain, pair_address))
 
     print(f"[INFO] استعلام دیتای ۳۰ دقیقه‌ای از GeckoTerminal برای {len(gecko_targets)} استخر فعال...")
@@ -1074,11 +1104,18 @@ def main():
                 f"۱ساعت <b>{t['change_1h']:+.1f}%</b> | ۲۴ساعت <b>{t['change_24h']:+.1f}%</b>"
             )
         else:
-            header = (
-                "🚨🟢 <b>رادار پامپ / ورود پول KCEX (LONG)</b>"
-                if is_long
-                else "🚨🔴 <b>رادار دامپ / خروج پول KCEX (SHORT)</b>"
-            )
+            if t["mode"] == "WHALE":
+                header = (
+                    "🐋🟢 <b>ورود پول سنگین / نهنگ KCEX (LONG)</b>"
+                    if is_long
+                    else "🐋🔴 <b>خروج پول سنگین / نهنگ KCEX (SHORT)</b>"
+                )
+            else:
+                header = (
+                    "🚨🟢 <b>رادار پامپ / ورود پول KCEX (LONG)</b>"
+                    if is_long
+                    else "🚨🔴 <b>رادار دامپ / خروج پول KCEX (SHORT)</b>"
+                )
             ratio_text = f"{t['buy_ratio_5m']:.0f}% خرید" if is_long else f"{t['sell_ratio_5m']:.0f}% فروش"
             txns_line = (
                 f"🟢/🔴 خرید و فروش ۵ دقیقه: <b>{t['buys_5m']} / {t['sells_5m']}</b> "
