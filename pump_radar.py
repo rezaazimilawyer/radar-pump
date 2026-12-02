@@ -69,12 +69,13 @@ DEX_MIN_INTERVAL = 0.28      # ~210 req/min (زیر سقف 300 req/min در DexS
 GECKO_MULTI_BATCH = 30       # سقف استعلام دسته‌ای GeckoTerminal در هر درخواست
 GECKO_PAGE_DELAY = 6.2       # رعایت محدودیت ~10 req/min در API عمومی GeckoTerminal
 
-# --- فیلترهای رادار لحظه‌ای ۵ دقیقه‌ای (SPIKE - شکار ابتدای حرکت + پول واقعی/نهنگ) ---
+# --- فیلترهای رادار لحظه‌ای ۵ دقیقه‌ای (SPIKE - شکار کندل اول و دوم حرکت + پول واقعی/نهنگ) ---
 MIN_VOL_5M = 2_000           # حداقل ۲,۰۰۰ دلار حجم واقعی در ۵ دقیقه
 MIN_VOL_SPIKE = 2.0          # حداقل ۲.۰ برابر میانگین ۵ دقیقه‌ایِ ۵۵ دقیقهٔ قبل
 MIN_CHANGE_5M = 0.9          # حداقل ±۰.۹٪ تغییر قیمت در ۵ دقیقه (گرفتن اول حرکت)
-MAX_CHANGE_5M = 18.0         # حداکثر ±۱۸٪ در ۵ دقیقه (جلوگیری از ورود روی کندل منفجرشده)
-SPIKE_MAX_PRIOR_1H = 6.0     # اگر پیش از این کندل در ۱ ساعت بیش از ±۶٪ رفته باشد، دیگر اول حرکت نیست
+MAX_CHANGE_5M = 12.0         # حداکثر ±۱۲٪ در ۵ دقیقه (جلوگیری از ورود روی کندل منفجرشده)
+SPIKE_MAX_PRIOR_1H = 3.0     # اگر پیش از این کندل در ۱ ساعت بیش از ±۳٪ رفته باشد، دیگر اول حرکت نیست
+MAX_CHANGE_24H = 25.0        # اگر در ۲۴ ساعت اخیر بیش از ±۲۵٪ رفته باشد، اسکلپ دنبالش نمی‌رود
 MIN_DOMINANT_RATIO = 54.0    # حداقل ۵۴٪ خرید (برای لانگ) یا ۵۴٪ فروش (برای شورت)
 WHALE_OVERRIDE_AVG_TRADE = 350.0  # اگر میانگین هر معامله >= ۳۵۰ دلار با حجم >= ۵k، جهش >= ۲.۵x و حرکت >= ۰.۷٪ باشد، به‌عنوان پول سنگین پذیرفته می‌شود
 WHALE_MIN_VOL_5M = 5_000
@@ -83,11 +84,12 @@ WHALE_MIN_CHANGE_5M = 0.7
 MIN_TXNS_5M = 7              # حداقل ۷ معامله در ۵ دقیقه (در حالت نهنگ با >=۳ معامله هم‌جهت هم پذیرفته می‌شود)
 MIN_AVG_TRADE_5M = 65.0      # حداقل ۶۵ دلار میانگین ارزش هر معامله (متعادل برای DEXها + حذف اسپم ریز)
 
-# --- فیلترهای رادار پامپ/ریزش تدریجی ۳۰ دقیقه‌ای (TREND 30m با دیتای واقعی GeckoTerminal) ---
+# --- فیلترهای رادار حرکت تدریجی ۳۰ دقیقه‌ای (TREND 30m محدود به موج تازه و کم‌شیب) ---
 ENABLE_TREND_RADAR = True
-TREND_MIN_CHANGE_30M = 2.8   # حداقل ±۲.۸٪ تغییر قیمت در ۳۰ دقیقه اخیر (تشخیص زودتر روند)
-TREND_MAX_CHANGE_30M = 25.0  # حداکثر ±۲۵٪ (جلوگیری از تعقیب قله/کف اشباع)
-TREND_MAX_PRIOR_1H = 10.0    # جلوگیری از ارسال روند وقتی ارز در ۱ ساعت اخیر بیش از ±۱۰٪ رفته است
+TREND_MIN_CHANGE_30M = 2.5   # حداقل ±۲.۵٪ تغییر قیمت در ۳۰ دقیقه اخیر
+TREND_MAX_CHANGE_30M = 5.5   # حداکثر ±۵.۵٪ (جلوگیری از ارسال پیام ۵-۶ کندل بالاتر از شروع حرکت)
+TREND_MAX_PRIOR_1H = 3.0     # حرکتِ پیش از این ۳۰ دقیقه در ۱ ساعت نباید بیش از ±۳٪ باشد
+TREND_MAX_TOTAL_1H = 5.5     # کل تغییر ۱ ساعته برای TREND نباید از ±۵.۵٪ عبور کرده باشد
 TREND_MIN_VOL_30M = 10_000   # حداقل ۱۰ هزار دلار حجم در ۳۰ دقیقه اخیر
 TREND_MIN_TXNS_30M = 15      # حداقل ۱۵ معامله در ۳۰ دقیقه اخیر
 TREND_MIN_AVG_TRADE_30M = 60.0  # حداقل ۶۰ دلار میانگین هر معامله در ۳۰ دقیقه
@@ -96,16 +98,25 @@ TREND_MIN_DOM_TRADERS_30M = 3  # حداقل ۳ معامله‌گر یکتا در
 TREND_MIN_RATIO_30M = 54.0   # حداقل ۵۴٪ خرید (یا فروش) در ۳۰ دقیقه اخیر
 TREND_MIN_RATIO_15M = 52.0   # حداقل ۵۲٪ همسویی سفارش در ۱۵ دقیقه اخیر
 TREND_MIN_VOL_5M = 500       # حداقل حجم ۵ دقیقهٔ اخیر برای زنده بودن موج
-TREND_MIN_SPIKE_30M = 0.65   # فعالیت ۵ دقیقه اخیر >= ۰.۶۵ برابر میانگین ۵ دقیقه‌ای ۳۰ دقیقه (اجازهٔ استراحت جزئی)
-TREND_MAX_COUNTER_5M = 0.40  # در ۵ دقیقهٔ اخیر نباید بیش از ۰.۴٪ خلاف جهت روند برگشته باشد
-TREND_ALIGN_MIN_15M = 0.50   # همسویی ۱۵ دقیقه‌ای برای تایید ادامهٔ موج
+TREND_MIN_SPIKE_30M = 0.75   # فعالیت ۵ دقیقه اخیر >= ۰.۷۵ برابر میانگین ۵ دقیقه‌ای ۳۰ دقیقه
+TREND_MIN_PUSH_5M = 0.35     # کندل ۵ دقیقه اخیر باید همچنان در جهت روند فعال باشد
+TREND_MAX_PUSH_5M = 4.5      # اگر همین کندل آخر بیش از ۴.۵٪ پریده، در SPIKE یا دیررس بررسی می‌شود
+TREND_ALIGN_MIN_15M = 0.60   # همسویی ۱۵ دقیقه‌ای برای تایید موج تازه
 
 # --- فیلترهای ضد دامپ و ضد پامپِ کاذب (متقارن برای SHORT و LONG) ---
-COUNTER_TREND_H1_TH = 4.0    # اگر ۱ ساعته >= +۴٪ یا ۲۴ ساعته >= +۱۵٪ بود، شرط SHORT سخت‌تر می‌شود
-COUNTER_TREND_H24_TH = 15.0
+COUNTER_TREND_H1_TH = 3.5    # اگر ۱ ساعته >= +۳.۵٪ یا ۲۴ ساعته >= +۱۲٪ بود، شرط SHORT سخت‌تر می‌شود
+COUNTER_TREND_H24_TH = 12.0
 COUNTER_SPIKE_MIN_CHG = 2.5  # حداقل ±۲.۵٪ حرکت ۵ دقیقه‌ای برای ورود خلاف روند
 COUNTER_SPIKE_MIN_MULT = 2.2
 COUNTER_SPIKE_MIN_RATIO = 60.0
+
+# --- تنظیمات کنترل کندل‌های ۵ دقیقه‌ای و پلن اسکلپ (SL / TP1) ---
+OHLCV_VERIFY_MAX = 10        # بررسی کندل‌های ۵ دقیقه برای حداکثر ۱۰ کاندید برتر
+SCALP_MAX_PRIOR_RUN_CANDLES = 2  # حداکثر ۲ کندل هم‌جهت قوی پیش از کندل فعلی مجاز است (جلوگیری از ورود در کندل ۵-۶)
+SCALP_MAX_BASE_EXT_PCT = 4.5 # حداکثر فاصله از کف/سقفِ ۳ کندل قبل برای SPIKE
+SCALP_SL_MIN_PCT = 1.2       # حداقل فاصله حد ضرر اسکلپ (%)
+SCALP_SL_MAX_PCT = 4.5       # حداکثر فاصله حد ضرر اسکلپ (%)
+SCALP_TP1_RR = 1.8           # نسبت ریسک به ریوارد تارگت اول اسکلپ
 
 # --- فیلترهای نقدینگی، مارکت‌کپ و ضد حجم فیک (Wash Trading) ---
 MIN_LIQUIDITY = 25_000       # حداقل ۲۵ هزار دلار نقدینگی
@@ -241,9 +252,6 @@ def should_skip_cooldown(sent_cache: dict, symbol: str, direction: str, score: f
         return False
     age = time.time() - _to_float(entry.get("ts"))
     if age >= cooldown_sec:
-        return False
-    prev_score = _to_float(entry.get("score"))
-    if score >= prev_score + 15.0:
         return False
     return True
 
@@ -399,6 +407,115 @@ def fetch_geckoterminal_m30(pool_targets: list):
     return results
 
 
+def fetch_geckoterminal_ohlcv_5m(dex_chain: str, pair_addr: str, limit: int = 18):
+    """دریافت کندل‌های ۵ دقیقه‌ای واقعی از GeckoTerminal برای تشخیص تازه‌بودن حرکت و محاسبه SL/TP1"""
+    gt_net = GECKO_NETWORK_MAP.get(dex_chain)
+    if not gt_net or not pair_addr:
+        return []
+    url = (
+        f"https://api.geckoterminal.com/api/v2/networks/{gt_net}/pools/"
+        f"{pair_addr}/ohlcv/minute?aggregate=5&limit={limit}"
+    )
+    extra_headers = {"Accept": "application/json;version=20230203"}
+    try:
+        payload = http_get_json(url, timeout=12, retries=2, backoff=8.0, extra_headers=extra_headers)
+        ohlcv = ((payload.get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+        # مرتب‌سازی نزولی بر اساس timestamp (جدیدترین کندل در ایندکس 0)
+        ohlcv.sort(key=lambda c: _to_float(c[0]), reverse=True)
+        return ohlcv
+    except Exception:
+        return []
+
+
+def verify_5m_candles_and_plan(cand: dict, ohlcv_5m: list):
+    """
+    بررسی ساختار کندل‌های ۵ دقیقه‌ای (جلوگیری از ورود بعد از چند کندلِ کشیده)
+    و محاسبه دقیق ورود، حد ضرر و تارگت اول برای اسکلپ.
+    """
+    price = cand["price"]
+    is_long = cand["direction"] == "LONG"
+    mode = cand["mode"]
+
+    is_late = False
+    late_reason = ""
+    consec_candles = 0
+
+    if len(ohlcv_5m) >= 6:
+        # بررسی تعداد کندل‌های قوی هم‌جهت پیش از کندل فعلی (candles[1..5])
+        for c in ohlcv_5m[1:6]:
+            o = _to_float(c[1])
+            cl = _to_float(c[4])
+            if o <= 0:
+                break
+            pct = (cl - o) / o * 100.0
+            if (is_long and pct >= 0.45) or ((not is_long) and pct <= -0.45):
+                consec_candles += 1
+            else:
+                break
+
+        # مقایسه قیمت فعلی با پایه ۳ کندل قبل (~۱۵ دقیقه قبل)
+        ref_candle = ohlcv_5m[3]
+        ref_base = _to_float(ref_candle[3] if is_long else ref_candle[2])  # low یا high ۳ کندل قبل
+        if ref_base <= 0:
+            ref_base = _to_float(ref_candle[1])
+        ext_pct = ((price - ref_base) / ref_base * 100.0) if (is_long and ref_base > 0) else (
+            ((ref_base - price) / ref_base * 100.0) if ((not is_long) and ref_base > 0) else 0.0
+        )
+
+        max_prior = SCALP_MAX_PRIOR_RUN_CANDLES if mode in ("SPIKE", "WHALE") else 3
+        max_ext = SCALP_MAX_BASE_EXT_PCT if mode in ("SPIKE", "WHALE") else 5.5
+        if consec_candles > max_prior:
+            is_late = True
+            late_reason = f"{consec_candles} prior candles"
+        elif ext_pct > max_ext and consec_candles >= 2:
+            is_late = True
+            late_reason = f"extended {ext_pct:.1f}% from 15m base"
+
+        # محاسبه حد ضرر بر اساس سوئینگ اخیر + ATR کندل‌های ۵ دقیقه
+        recent = ohlcv_5m[:4]
+        atr_slice = ohlcv_5m[1:9] if len(ohlcv_5m) >= 9 else ohlcv_5m[1:]
+        ranges = [max(0.0, _to_float(c[2]) - _to_float(c[3])) for c in atr_slice if _to_float(c[2]) > 0]
+        atr_5m = (sum(ranges) / len(ranges)) if ranges else (price * 0.015)
+
+        if is_long:
+            swing_low = min(_to_float(c[3], price) for c in recent if _to_float(c[3]) > 0)
+            raw_sl = swing_low - 0.35 * atr_5m
+            sl_dist = (price - raw_sl) / price
+        else:
+            swing_high = max(_to_float(c[2], price) for c in recent if _to_float(c[2]) > 0)
+            raw_sl = swing_high + 0.35 * atr_5m
+            sl_dist = (raw_sl - price) / price
+    else:
+        # برآورد نوسانی در صورت در دسترس نبودن OHLCV
+        sl_dist = max(0.015, min(0.04, abs(cand["change_5m"]) / 100.0 * 1.15))
+
+    min_d = SCALP_SL_MIN_PCT / 100.0
+    max_d = SCALP_SL_MAX_PCT / 100.0
+    sl_dist = max(min_d, min(max_d, sl_dist))
+
+    if is_long:
+        sl = price * (1.0 - sl_dist)
+        tp1 = price * (1.0 + sl_dist * SCALP_TP1_RR)
+        sl_pct = -sl_dist * 100.0
+        tp1_pct = sl_dist * SCALP_TP1_RR * 100.0
+    else:
+        sl = price * (1.0 + sl_dist)
+        tp1 = price * (1.0 - sl_dist * SCALP_TP1_RR)
+        sl_pct = sl_dist * 100.0
+        tp1_pct = -sl_dist * SCALP_TP1_RR * 100.0
+
+    plan = {
+        "entry": price,
+        "sl": sl,
+        "tp1": tp1,
+        "sl_pct": sl_pct,
+        "tp1_pct": tp1_pct,
+        "rr": SCALP_TP1_RR,
+        "consec_candles": consec_candles,
+    }
+    return is_late, late_reason, plan
+
+
 def select_best_pair(pairs: list, sym: str, allowed_chains: set, kcex_price: float):
     """انتخاب دقیق‌ترین و فعال‌ترین جفت‌ارز از DexScreener (جلوگیری از توکن همنام جعلی و استخر راکد)"""
     best_pair = None
@@ -466,31 +583,54 @@ def calc_volume_spike(vol_5m: float, vol_1h: float) -> float:
     return vol_5m / baseline
 
 
-def score_candidate(vol_5m, spike, abs_change_5m, dominant_ratio, liquidity, avg_trade_5m=0.0):
-    """محاسبه امتیاز ۰ تا ۱۰۰ برای رادار ۵ دقیقه‌ای (اولویت با شروع حرکت + پول بزرگ)"""
+def score_candidate(vol_5m, spike, abs_change_5m, dominant_ratio, liquidity, avg_trade_5m=0.0, prior_move_dir=0.0):
+    """محاسبه امتیاز ۰ تا ۱۰۰ برای رادار ۵ دقیقه‌ای (اولویت بالا با کندل اول و دوم + جهش حجم نسبی)"""
     score = 0.0
-    score += min(35.0, (spike / 4.5) * 35.0)
-    score += min(25.0, (vol_5m / 15_000.0) * 25.0)
-    score += min(15.0, (avg_trade_5m / 500.0) * 15.0)
-    score += min(15.0, max(0.0, (dominant_ratio - 50.0) / 25.0) * 15.0)
-    # پاداش ورود در ابتدای حرکت (۱.۲٪ تا ۵٪ بیشترین امتیاز را می‌گیرد؛ کندل‌های خیلی کشیده امتیاز کمتری می‌گیرند)
-    if abs_change_5m <= 5.0:
-        early_pts = min(10.0, (abs_change_5m / 2.0) * 10.0)
+    # 1) جهش حجم نسبی نسبت به ۵۵ دقیقه قبل (تا ۳۴ امتیاز)
+    spike_pts = (spike / 4.0) * 28.0 + (4.0 if spike >= 2.5 else 0.0)
+    score += min(34.0, spike_pts)
+
+    # 2) پاداش تازه‌بودن حرکت (تا ۱۸ امتیاز وقتی قبل از این کندل رشد/ریزش کمی بوده)
+    prior_pos = max(0.0, prior_move_dir)
+    if prior_pos <= 0.8:
+        fresh_pts = 18.0
+    elif prior_pos <= SPIKE_MAX_PRIOR_1H:
+        fresh_pts = 18.0 - ((prior_pos - 0.8) / max(0.1, SPIKE_MAX_PRIOR_1H - 0.8)) * 13.0
     else:
-        early_pts = max(2.0, 10.0 - ((abs_change_5m - 5.0) / 13.0) * 8.0)
-    score += early_pts
+        fresh_pts = 0.0
+    score += fresh_pts
+
+    # 3) غلبه خریداران/فروشندگان (تا ۱۸ امتیاز)
+    score += min(18.0, max(0.0, (dominant_ratio - 50.0) / 22.0) * 18.0)
+
+    # 4) حجم ۵ دقیقه‌ای با منحنی غیرخطی (تا کندل اولِ کم‌حجم‌تر الکی حذف نشود، تا ۱۴ امتیاز)
+    vol_ratio = (max(vol_5m, 1000.0) / 1000.0) ** 0.45 / (25.0 ** 0.45)
+    score += min(14.0, vol_ratio * 14.0)
+
+    # 5) میانگین اندازه هر معامله (تا ۸ امتیاز)
+    score += min(8.0, (avg_trade_5m / 300.0) * 8.0)
+
+    # 6) اندازه کندل (نقطه بهینه ۰.۹٪ تا ۳.۵٪، تا ۸ امتیاز)
+    if abs_change_5m <= 3.5:
+        candle_pts = min(8.0, 4.0 + (abs_change_5m / 3.5) * 4.0)
+    else:
+        candle_pts = max(1.0, 8.0 - ((abs_change_5m - 3.5) / 8.5) * 7.0)
+    score += candle_pts
+
     return round(min(100.0, score), 1)
 
 
-def score_trend_candidate(vol_30m, abs_change_30m, dominant_ratio_30m, liquidity, spike_30m=1.0, avg_trade_30m=0.0):
-    """محاسبه امتیاز ۰ تا ۱۰۰ برای رادار پامپ/ریزش تدریجی ۳۰ دقیقه‌ای"""
+def score_trend_candidate(vol_30m, abs_change_30m, dominant_ratio_30m, liquidity, spike_30m=1.0, avg_trade_30m=0.0, prior_move_dir=0.0):
+    """محاسبه امتیاز ۰ تا ۱۰۰ برای رادار موج تدریجی تازه (۳۰ دقیقه‌ای)"""
     score = 0.0
-    score += min(25.0, (vol_30m / 60_000.0) * 25.0)
-    score += min(17.0, (abs_change_30m / 8.0) * 17.0)
+    score += min(22.0, ((max(vol_30m, 5000.0) / 5000.0) ** 0.45 / (12.0 ** 0.45)) * 22.0)
+    score += min(16.0, (abs_change_30m / 5.0) * 16.0)
     score += min(20.0, max(0.0, (dominant_ratio_30m - 50.0) / 20.0) * 20.0)
-    score += min(15.0, (avg_trade_30m / 350.0) * 15.0)
-    score += min(15.0, (spike_30m / 1.8) * 15.0)
-    score += min(8.0, (liquidity / 150_000.0) * 8.0)
+    score += min(12.0, (avg_trade_30m / 300.0) * 12.0)
+    score += min(16.0, (spike_30m / 1.8) * 16.0)
+    prior_pos = max(0.0, prior_move_dir)
+    fresh_pts = max(0.0, 14.0 - (prior_pos / max(0.1, TREND_MAX_PRIOR_1H)) * 10.0)
+    score += fresh_pts
     return round(min(100.0, score), 1)
 
 
@@ -554,30 +694,47 @@ def get_major_gemini_note(m: dict):
     return call_gemini(prompt)
 
 
+def _fetch_major_candles(inst_id: str, kcex_pair: str, limit: int):
+    """دریافت کندل ۵ دقیقه‌ای از OKX با فال‌بک خودکار به Gate.io در صورت محدودیت"""
+    okx_url = f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=5m&limit={limit}"
+    try:
+        res = http_get_json(okx_url, timeout=10, retries=1, backoff=2.0)
+        raw = res.get("data") or []
+        if len(raw) >= MAJOR_LOOKBACK_CANDLES + 2:
+            # OKX: جدیدترین اول [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]
+            return [(_to_float(x[1]), _to_float(x[4]), _to_float(x[7])) for x in raw]
+    except Exception:
+        pass
+
+    gate_url = f"https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair={kcex_pair}&interval=5m&limit={limit}"
+    res = http_get_json(gate_url, timeout=10, retries=2, backoff=2.0)
+    if isinstance(res, list) and len(res) >= MAJOR_LOOKBACK_CANDLES + 2:
+        # Gate.io: قدیمی‌ترین اول [ts, quote_vol, close, high, low, open, base_vol, is_closed] -> برعکس می‌کنیم تا جدیدترین اول باشد
+        rev = list(reversed(res))
+        return [(_to_float(x[5]), _to_float(x[2]), _to_float(x[1])) for x in rev]
+    return []
+
+
 def scan_major_assets():
-    """بررسی جهش حجم ۵ دقیقه‌ای ارزهای بزرگ و طلا نسبت به میانگین ۳۰ دقیقه اخیر (OKX) + تشخیص رژیم BTC"""
+    """بررسی جهش حجم ۵ دقیقه‌ای ارزهای بزرگ و طلا نسبت به میانگین ۳۰ دقیقه اخیر (OKX/Gate) + تشخیص رژیم BTC"""
     alerts = []
     btc_regime = {"change_5m": 0.0, "change_1h": 0.0, "risk_off": False}
     limit = 14  # برای محاسبه همزمان میانگین ۶ کندلی و تغییر ~۱ ساعته BTC
 
     for label, inst_id, kcex_pair in MAJOR_ASSETS:
-        url = f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=5m&limit={limit}"
         try:
-            res = http_get_json(url, timeout=12, retries=2, backoff=2.0)
-            candles = res.get("data") or []
+            candles = _fetch_major_candles(inst_id, kcex_pair, limit)
             if len(candles) < MAJOR_LOOKBACK_CANDLES + 2:
                 continue
 
             last = candles[1]
             prev = candles[2 : 2 + MAJOR_LOOKBACK_CANDLES]
 
-            o = _to_float(last[1])
-            c = _to_float(last[4])
-            vol_5m = _to_float(last[7])
+            o, c, vol_5m = last
             if o <= 0 or vol_5m <= 0:
                 continue
 
-            avg_vol = sum(_to_float(x[7]) for x in prev) / len(prev)
+            avg_vol = sum(x[2] for x in prev) / len(prev)
             if avg_vol <= 0:
                 continue
 
@@ -586,7 +743,7 @@ def scan_major_assets():
 
             if label == "BTC":
                 oldest_idx = min(13, len(candles) - 1)
-                open_1h = _to_float(candles[oldest_idx][1])
+                open_1h = candles[oldest_idx][0]
                 change_1h = ((c - open_1h) / open_1h * 100.0) if open_1h > 0 else 0.0
                 btc_regime = {
                     "change_5m": change_5m,
@@ -677,17 +834,28 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
         dom_txns = buys_5m if direction == "LONG" else sells_5m
         prior_move_1h = change_1h - change_5m
 
-        # حذف معاملات ریز رباتی و جلوگیری از ورود دیرهنگام روی موجی که قبلاً در ۱ ساعت اخیر کشیده شده
+        # حذف معاملات ریز رباتی و جلوگیری از ورود دیرهنگام (سقف تغییر قبلی ۳٪ در ۱ ساعت و ۲۵٪ در ۲۴ ساعت)
         if not whale_spike_gate and avg_trade_5m < MIN_AVG_TRADE_5M:
             rejected_reason = "filtered_bot_size"
             direction = None
-        elif (direction == "LONG" and prior_move_1h > SPIKE_MAX_PRIOR_1H) or (
-            direction == "SHORT" and prior_move_1h < -SPIKE_MAX_PRIOR_1H
+        elif (
+            direction == "LONG"
+            and (prior_move_1h > SPIKE_MAX_PRIOR_1H or change_24h > MAX_CHANGE_24H)
+        ) or (
+            direction == "SHORT"
+            and (prior_move_1h < -SPIKE_MAX_PRIOR_1H or change_24h < -MAX_CHANGE_24H)
         ):
             rejected_reason = "filtered_late_move"
             direction = None
 
-        # فیلتر متقارن ضد دامپِ کاذب در روند صعودی و ضد جهشِ فیک در روند نزولی
+        # فیلتر متقارن ضد دامپِ کاذب در روند صعودی و ضد جهشِ فیک در روند نزولی (مثل اصلاح موقت در پامپ ۲۴ ساعته)
+        if direction and (
+            (direction == "SHORT" and change_24h >= COUNTER_TREND_H24_TH and (change_1h > 0 or prior_move_1h > 2.0))
+            or (direction == "LONG" and change_24h <= -COUNTER_TREND_H24_TH and (change_1h < 0 or prior_move_1h < -2.0))
+        ):
+            rejected_reason = "filtered_counter_trend"
+            direction = None
+
         in_uptrend = (change_1h >= COUNTER_TREND_H1_TH) or (change_24h >= COUNTER_TREND_H24_TH)
         in_downtrend = (change_1h <= -COUNTER_TREND_H1_TH) or (change_24h <= -COUNTER_TREND_H24_TH)
         if direction and ((direction == "SHORT" and in_uptrend) or (direction == "LONG" and in_downtrend)):
@@ -712,6 +880,7 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                     and vol_5m >= WHALE_MIN_VOL_5M
                     and spike >= WHALE_MIN_SPIKE
                 )
+                prior_move_dir = prior_move_1h if direction == "LONG" else -prior_move_1h
                 score = score_candidate(
                     vol_5m,
                     spike,
@@ -719,6 +888,7 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                     max(dom_ratio, 55.0 if whale_flow_ok else dom_ratio),
                     liquidity,
                     avg_trade_5m,
+                    prior_move_dir,
                 )
                 matched = {
                     "mode": "WHALE" if is_whale_signal else "SPIKE",
@@ -771,14 +941,33 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
             t_dir = "LONG" if change_30m > 0 else "SHORT"
             dom_ratio_30m = buy_ratio_30m if t_dir == "LONG" else sell_ratio_30m
             dom_traders_30m = buyers_30m if t_dir == "LONG" else sellers_30m
+            prior_before_30m = change_1h - change_30m
 
             if avg_trade_30m < TREND_MIN_AVG_TRADE_30M:
                 rejected_reason = "filtered_bot_size"
                 t_dir = None
-            elif (t_dir == "LONG" and change_1h > TREND_MAX_PRIOR_1H) or (
-                t_dir == "SHORT" and change_1h < -TREND_MAX_PRIOR_1H
+            elif (
+                t_dir == "LONG"
+                and (
+                    prior_before_30m > TREND_MAX_PRIOR_1H
+                    or change_1h > TREND_MAX_TOTAL_1H
+                    or change_24h > MAX_CHANGE_24H
+                )
+            ) or (
+                t_dir == "SHORT"
+                and (
+                    prior_before_30m < -TREND_MAX_PRIOR_1H
+                    or change_1h < -TREND_MAX_TOTAL_1H
+                    or change_24h < -MAX_CHANGE_24H
+                )
             ):
                 rejected_reason = "filtered_late_move"
+                t_dir = None
+            elif (
+                (t_dir == "SHORT" and change_24h >= COUNTER_TREND_H24_TH and (change_1h > 0 or prior_before_30m > 2.0))
+                or (t_dir == "LONG" and change_24h <= -COUNTER_TREND_H24_TH and (change_1h < 0 or prior_before_30m < -2.0))
+            ):
+                rejected_reason = "filtered_counter_trend"
                 t_dir = None
             elif unique_traders_30m > 0 and (
                 unique_traders_30m < TREND_MIN_TRADERS_30M
@@ -788,7 +977,7 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                 return None
 
             if t_dir:
-                # همسویی مومنتوم ۱۵ دقیقه + جلوگیری از برگشت تند ۵ دقیقه‌ای (با اجازهٔ استراحت جزئی بین موج)
+                # همسویی مومنتوم ۱۵ دقیقه + فعال‌بودن کندل ۵ دقیقه‌ای اخیر (نه موج متوقف یا کشیده)
                 flow_15m_ok = (
                     total_txns_15m < 5
                     or (t_dir == "LONG" and buy_ratio_15m >= TREND_MIN_RATIO_15M)
@@ -796,18 +985,18 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                 )
                 flow_5m_ok = (
                     total_txns_5m < 4
-                    or (t_dir == "LONG" and buy_ratio_5m >= 42.0)
-                    or (t_dir == "SHORT" and sell_ratio_5m >= 42.0)
+                    or (t_dir == "LONG" and buy_ratio_5m >= 48.0)
+                    or (t_dir == "SHORT" and sell_ratio_5m >= 48.0)
                 )
                 momentum_aligned = flow_15m_ok and flow_5m_ok and (
                     (
                         t_dir == "LONG"
-                        and change_5m >= -TREND_MAX_COUNTER_5M
+                        and TREND_MIN_PUSH_5M <= change_5m <= TREND_MAX_PUSH_5M
                         and change_15m >= TREND_ALIGN_MIN_15M
                     )
                     or (
                         t_dir == "SHORT"
-                        and change_5m <= TREND_MAX_COUNTER_5M
+                        and -TREND_MAX_PUSH_5M <= change_5m <= -TREND_MIN_PUSH_5M
                         and change_15m <= -TREND_ALIGN_MIN_15M
                     )
                 )
@@ -816,16 +1005,17 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
                 else:
                     # سخت‌گیری ضدخلاف‌روند ۱ ساعته و ۲۴ ساعته در ۳۰ دقیقه (جلوگیری از تلهٔ برگشت موقت)
                     strong_opp = (
-                        (t_dir == "LONG" and (change_24h <= -20.0 or change_1h <= -8.0))
-                        or (t_dir == "SHORT" and (change_24h >= 25.0 or change_1h >= 10.0))
+                        (t_dir == "LONG" and (change_24h <= -15.0 or change_1h <= -6.0))
+                        or (t_dir == "SHORT" and (change_24h >= 15.0 or change_1h >= 6.0))
                     )
-                    min_chg_req = 4.8 if strong_opp else TREND_MIN_CHANGE_30M
-                    min_rat_req = 57.0 if strong_opp else TREND_MIN_RATIO_30M
-                    min_spk_req = 0.85 if strong_opp else TREND_MIN_SPIKE_30M
+                    min_chg_req = 3.8 if strong_opp else TREND_MIN_CHANGE_30M
+                    min_rat_req = 58.0 if strong_opp else TREND_MIN_RATIO_30M
+                    min_spk_req = 0.95 if strong_opp else TREND_MIN_SPIKE_30M
 
                     if abs_chg_30m >= min_chg_req and dom_ratio_30m >= min_rat_req and spike_30m >= min_spk_req:
+                        prior_dir_30m = prior_before_30m if t_dir == "LONG" else -prior_before_30m
                         score = score_trend_candidate(
-                            vol_30m, abs_chg_30m, dom_ratio_30m, liquidity, spike_30m, avg_trade_30m
+                            vol_30m, abs_chg_30m, dom_ratio_30m, liquidity, spike_30m, avg_trade_30m, prior_dir_30m
                         )
                         matched = {
                             "mode": "TREND",
@@ -931,6 +1121,7 @@ def main():
         "filtered_wash_trade": 0,
         "filtered_bot_size": 0,
         "filtered_late_move": 0,
+        "filtered_late_candles": 0,
         "filtered_counter_trend": 0,
         "filtered_stale_trend": 0,
         "filtered_weak_flow": 0,
@@ -1065,9 +1256,26 @@ def main():
         candidates.append(res)
 
     candidates.sort(key=lambda x: x["score"], reverse=True)
-    top_list = candidates[: args.top]
 
-    print(f"[INFO] تعداد ارزهای واجد شرایط در KCEX: {len(candidates)}")
+    # کنترل دقیق کندل‌های ۵ دقیقه‌ای برای کاندیداهای نهایی (حذف ورود در کندل ۵-۶ + محاسبه SL و TP1)
+    verified_list = []
+    for idx, cand in enumerate(candidates[: max(args.top, OHLCV_VERIFY_MAX)]):
+        if idx > 0:
+            time.sleep(1.5)
+        ohlcv_5m = fetch_geckoterminal_ohlcv_5m(cand["chain"], cand["pair_address"], limit=18)
+        is_late_c, late_reason, plan = verify_5m_candles_and_plan(cand, ohlcv_5m)
+        if is_late_c:
+            stats["filtered_late_candles"] += 1
+            print(f"[INFO] حذف دیررس روی کندل ({cand['symbol']} {cand['direction']}): {late_reason}")
+            continue
+        cand["plan"] = plan
+        verified_list.append(cand)
+        if len(verified_list) >= args.top:
+            break
+
+    top_list = verified_list
+
+    print(f"[INFO] تعداد ارزهای واجد شرایط در KCEX (پس از کنترل کندل): {len(top_list)} (اولیه: {len(candidates)})")
     print("[STATS] آمار رد شدن ارزها:", json.dumps(stats, ensure_ascii=False))
 
     cache_updated = False
@@ -1130,6 +1338,14 @@ def main():
                 f"۱ساعت <b>{t['change_1h']:+.1f}%</b> | ۲۴ساعت <b>{t['change_24h']:+.1f}%</b>"
             )
 
+        plan = t["plan"]
+        plan_block = (
+            f"\n🎯 <b>پلن اسکلپ (پیشنهادی):</b>\n"
+            f"• ورود: <b>${plan['entry']:.6g}</b>\n"
+            f"• حد ضرر: <b>${plan['sl']:.6g}</b> (<b>{plan['sl_pct']:+.2f}%</b>)\n"
+            f"• تارگت ۱: <b>${plan['tp1']:.6g}</b> (<b>{plan['tp1_pct']:+.2f}%</b> | R/R 1:{plan['tp1_rr'] if 'tp1_rr' in plan else plan['rr']:.1f})"
+        )
+
         ai_note = get_gemini_note(t)
         msg = (
             f"{header}\n\n"
@@ -1140,7 +1356,8 @@ def main():
             f"📈 حجم ۲۴ساعته KCEX: <b>${t['kcex_vol_24h']:,.0f}</b>\n"
             f"{txns_line}\n"
             f"💧 نقدینگی: <b>${t['liquidity']:,.0f}</b>\n"
-            f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>\n"
+            f"📊 مارکت‌کپ: <b>${t['mcap']:,.0f}</b>"
+            f"{plan_block}\n"
             f"🏦 <a href=\"{kcex_url}\">معامله در KCEX</a> | 🔗 <a href=\"{t['url']}\">DexScreener</a> | 🛡️ <a href=\"{sec_url}\">{sec_name}</a>"
         )
         if ai_note:
@@ -1160,7 +1377,8 @@ def main():
         else:
             print(
                 f"[DRY-RUN] {t['symbol']} | {t['mode']} {t['direction']} | score={t['score']} | "
-                f"vol5m=${t['vol_5m']:,.0f} | 5m={t['change_5m']:+.1f}% | 30m={t['change_30m']:+.1f}% | 1h={t['change_1h']:+.1f}%"
+                f"vol5m=${t['vol_5m']:,.0f} | 5m={t['change_5m']:+.1f}% | 1h={t['change_1h']:+.1f}% | "
+                f"SL={plan['sl_pct']:+.2f}% | TP1={plan['tp1_pct']:+.2f}%"
             )
 
     if cache_updated:
