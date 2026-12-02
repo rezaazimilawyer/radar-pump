@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -93,7 +92,7 @@ MAX_AVG_DAILY_RANGE_PCT = 14.0  # میانگین نوسان روزانه در ک
 MAX_BASE_PRE_TREND_PCT = 22.0   # کف نباید خودش در حال پامپ پیوسته بوده باشد
 MAX_ABOVE_BASE_HIGH_PCT = 24.0  # اگر بیش از ۲۴٪ بالای سقف کف رفته، دیگر دیر است
 MIN_ABOVE_BASE_HIGH_PCT = -6.0  # اجازه ورود نزدیک سقف کف یا درست پس از شکست آن
-MAX_FROM_BASE_LOW_PCT = 55.0    # فاصله کل از کف پایه نباید بیش از ۵۵٪ شده باشد
+MAX_FROM_BASE_LOW_PCT = 22.0    # فاصله کل از کف پایه نباید بیش از ۲۲٪ شده باشد
 
 MIN_H4_VOL_SPIKE = 2.4          # حداقل ۲.۴ برابر میانگین حجم ۴ ساعته کف
 MIN_H4_CANDLE_CHG = 2.2         # حداقل +۲.۲٪ رشد روی کندل ۴ ساعته بریک‌آوت
@@ -502,6 +501,8 @@ def analyze_hold_setup(daily_candles: list, h4_candles: list, min_base_days: int
         d_spike >= MIN_DAILY_VOL_SPIKE
         and d_chg >= MIN_DAILY_CANDLE_CHG
         and d_close_pos >= MIN_CLOSE_POS
+        and h4_spike >= 1.0
+        and h4_chg >= 0.0
     )
 
     if not (h4_wake or daily_wake):
