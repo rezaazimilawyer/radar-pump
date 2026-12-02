@@ -1,1 +1,25 @@
+name: Hold Radar
+
+on:
+  schedule:
+    - cron: '0 */2 * * *'   # اجرای خودکار هر ۲ ساعت یک‌بار
+  workflow_dispatch:        # دکمه اجرای دستی
+
+jobs:
+  run-hold:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run Hold Radar
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+        run: python3 hold_radar.py --telegram
 
