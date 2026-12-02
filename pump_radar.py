@@ -84,6 +84,11 @@ WHALE_MIN_CHANGE_5M = 0.7
 MIN_TXNS_5M = 7              # حداقل ۷ معامله در ۵ دقیقه (در حالت نهنگ با >=۳ معامله هم‌جهت هم پذیرفته می‌شود)
 MIN_AVG_TRADE_5M = 65.0      # حداقل ۶۵ دلار میانگین ارزش هر معامله (متعادل برای DEXها + حذف اسپم ریز)
 
+# --- سخت‌گیری جداگانه برای سیگنال‌های دامپ (SHORT) جهت حذف اصلاح‌های خفیف و کم‌حجم ---
+SHORT_MIN_VOL_5M = 4_500     # حداقل ۴,۵۰۰ دلار حجم ۵ دقیقه برای دامپ (در مقایسه با ۲,۰۰۰ دلار برای پامپ)
+SHORT_MIN_CHANGE_5M = 1.8    # حداقل ۱.۸٪ ریزش ۵ دقیقه برای دامپ (در مقایسه با ۰.۹٪ برای پامپ)
+SHORT_MIN_DOMINANT_RATIO = 62.0  # حداقل ۶۲٪ فروش برای دامپ (در مقایسه با ۵۴٪ برای پامپ)
+
 # --- فیلترهای رادار حرکت تدریجی ۳۰ دقیقه‌ای (TREND 30m محدود به موج تازه و کم‌شیب) ---
 ENABLE_TREND_RADAR = True
 TREND_MIN_CHANGE_30M = 2.5   # حداقل ±۲.۵٪ تغییر قیمت در ۳۰ دقیقه اخیر
@@ -874,7 +879,13 @@ def evaluate_candidate(item: dict, gt_data: dict, btc_risk_off: bool, allow_risk
             and dom_ratio >= 40.0
         )
         if direction:
-            if dom_ratio >= MIN_DOMINANT_RATIO or whale_flow_ok:
+            req_dom_ratio = SHORT_MIN_DOMINANT_RATIO if direction == "SHORT" else MIN_DOMINANT_RATIO
+            short_normal_ok = (
+                direction != "SHORT"
+                or whale_flow_ok
+                or (vol_5m >= SHORT_MIN_VOL_5M and abs_chg_5m >= SHORT_MIN_CHANGE_5M)
+            )
+            if short_normal_ok and (dom_ratio >= req_dom_ratio or whale_flow_ok):
                 is_whale_signal = whale_flow_ok or (
                     avg_trade_5m >= WHALE_OVERRIDE_AVG_TRADE
                     and vol_5m >= WHALE_MIN_VOL_5M
