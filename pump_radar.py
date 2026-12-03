@@ -458,7 +458,7 @@ def verify_5m_candles_and_plan(cand: dict, ohlcv_5m: list):
             else:
                 break
 
-        # مقایسه قیمت فعلی با پایه ۳ کندل قبل (~۱۵ دقیقه قبل)
+        # مقایسه قیمت فعلی با پایه ۳ کندل قبل (~۱۵ دقیقه قبل) و ۷ کندل قبل (~۳۵ دقیقه قبل)
         ref_candle = ohlcv_5m[3]
         ref_base = _to_float(ref_candle[3] if is_long else ref_candle[2])  # low یا high ۳ کندل قبل
         if ref_base <= 0:
@@ -467,14 +467,38 @@ def verify_5m_candles_and_plan(cand: dict, ohlcv_5m: list):
             ((ref_base - price) / ref_base * 100.0) if ((not is_long) and ref_base > 0) else 0.0
         )
 
+        # بررسی رشد/ریزش پله‌ای در ۷ کندل اخیر (جلوگیری از ورود بعد از ۶-۷ کندل حرکت)
+        lookback_7 = ohlcv_5m[1:min(8, len(ohlcv_5m))]
+        same_dir_7 = 0
+        for c in lookback_7:
+            o7 = _to_float(c[1])
+            cl7 = _to_float(c[4])
+            if o7 > 0:
+                p7 = (cl7 - o7) / o7 * 100.0
+                if (is_long and p7 >= 0.20) or ((not is_long) and p7 <= -0.20):
+                    same_dir_7 += 1
+
+        ref7 = ohlcv_5m[min(7, len(ohlcv_5m) - 1)]
+        ref7_base = _to_float(ref7[3] if is_long else ref7[2]) or _to_float(ref7[1])
+        ext_7c_pct = ((price - ref7_base) / ref7_base * 100.0) if (is_long and ref7_base > 0) else (
+            ((ref7_base - price) / ref7_base * 100.0) if ((not is_long) and ref7_base > 0) else 0.0
+        )
+
         max_prior = SCALP_MAX_PRIOR_RUN_CANDLES if mode in ("SPIKE", "WHALE") else 3
         max_ext = SCALP_MAX_BASE_EXT_PCT if mode in ("SPIKE", "WHALE") else 5.5
+        max_ext_7c = 5.5 if mode in ("SPIKE", "WHALE") else 7.0
         if consec_candles > max_prior:
             is_late = True
             late_reason = f"{consec_candles} prior candles"
-        elif ext_pct > max_ext and consec_candles >= 2:
+        elif same_dir_7 >= 5:
+            is_late = True
+            late_reason = f"{same_dir_7}/7 prior candles in same direction"
+        elif ext_pct > max_ext:
             is_late = True
             late_reason = f"extended {ext_pct:.1f}% from 15m base"
+        elif ext_7c_pct > max_ext_7c:
+            is_late = True
+            late_reason = f"extended {ext_7c_pct:.1f}% from 35m base"
 
         # محاسبه حد ضرر بر اساس سوئینگ اخیر + ATR کندل‌های ۵ دقیقه
         recent = ohlcv_5m[:4]
@@ -721,10 +745,10 @@ def _fetch_major_candles(inst_id: str, kcex_pair: str, limit: int):
 
 
 def scan_major_assets():
-    """بررسی جهش حجم ۵ دقیقه‌ای ارزهای بزرگ و طلا نسبت به میانگین ۳۰ دقیقه اخیر (OKX/Gate) + تشخیص رژیم BTC"""
+    """بررسی جهش حجم ۵ دقیقه‌ای (کندل زنده و بسته‌شده) + روند تدریجی ۱ ساعته ارزهای بزرگ و طلا + تشخیص رژیم BTC"""
     alerts = []
     btc_regime = {"change_5m": 0.0, "change_1h": 0.0, "risk_off": False}
-    limit = 14  # برای محاسبه همزمان میانگین ۶ کندلی و تغییر ~۱ ساعته BTC
+    limit = 26  # برای محاسبه همزمان میانگین ۶ کندلی و روند ۱-۲ ساعته
 
     for label, inst_id, kcex_pair in MAJOR_ASSETS:
         try:
@@ -732,41 +756,61 @@ def scan_major_assets():
             if len(candles) < MAJOR_LOOKBACK_CANDLES + 2:
                 continue
 
-            last = candles[1]
-            prev = candles[2 : 2 + MAJOR_LOOKBACK_CANDLES]
+            # اولویت با کندل زنده (candles[0]) برای حذف تاخیر ۵ دقیقه‌ای؛ در صورت کم‌حجم بودن، کندل بسته‌شده (candles[1]) بررسی می‌شود
+            live_o, live_c, live_vol = candles[0]
+            closed_o, closed_c, closed_vol = candles[1]
 
-            o, c, vol_5m = last
-            if o <= 0 or vol_5m <= 0:
-                continue
+            prev_for_live = candles[1 : 1 + MAJOR_LOOKBACK_CANDLES]
+            avg_vol_live = sum(x[2] for x in prev_for_live) / len(prev_for_live) if prev_for_live else 0.0
+            live_spike = (live_vol / avg_vol_live) if avg_vol_live > 0 else 0.0
+            live_chg = ((live_c - live_o) / live_o * 100.0) if live_o > 0 else 0.0
 
-            avg_vol = sum(x[2] for x in prev) / len(prev)
-            if avg_vol <= 0:
-                continue
+            prev_for_closed = candles[2 : 2 + MAJOR_LOOKBACK_CANDLES]
+            avg_vol_closed = sum(x[2] for x in prev_for_closed) / len(prev_for_closed) if prev_for_closed else 0.0
+            closed_spike = (closed_vol / avg_vol_closed) if avg_vol_closed > 0 else 0.0
+            closed_chg = ((closed_c - closed_o) / closed_o * 100.0) if closed_o > 0 else 0.0
 
-            spike = vol_5m / avg_vol
-            change_5m = (c - o) / o * 100.0
+            use_live = (live_spike >= MAJOR_MIN_SPIKE and abs(live_chg) >= MAJOR_MIN_CHANGE_5M)
+            c = live_c if (use_live or live_c > 0) else closed_c
+            vol_5m = live_vol if use_live else closed_vol
+            avg_vol = avg_vol_live if use_live else avg_vol_closed
+            spike = live_spike if use_live else closed_spike
+            change_5m = live_chg if use_live else closed_chg
+
+            oldest_1h_idx = min(12, len(candles) - 1)
+            open_1h = candles[oldest_1h_idx][0]
+            change_1h = ((c - open_1h) / open_1h * 100.0) if open_1h > 0 else 0.0
+
+            idx_15m = min(3, len(candles) - 1)
+            open_15m = candles[idx_15m][0]
+            change_15m = ((c - open_15m) / open_15m * 100.0) if open_15m > 0 else 0.0
 
             if label == "BTC":
-                oldest_idx = min(13, len(candles) - 1)
-                open_1h = candles[oldest_idx][0]
-                change_1h = ((c - open_1h) / open_1h * 100.0) if open_1h > 0 else 0.0
                 btc_regime = {
-                    "change_5m": change_5m,
+                    "change_5m": live_chg if live_o > 0 else closed_chg,
                     "change_1h": change_1h,
-                    "risk_off": (change_5m <= BTC_RISK_OFF_5M or change_1h <= BTC_RISK_OFF_1H),
+                    "risk_off": ((live_chg if live_o > 0 else closed_chg) <= BTC_RISK_OFF_5M or change_1h <= BTC_RISK_OFF_1H),
                 }
 
-            if spike >= MAJOR_MIN_SPIKE and abs(change_5m) >= MAJOR_MIN_CHANGE_5M:
+            spike_hit = (spike >= MAJOR_MIN_SPIKE and abs(change_5m) >= MAJOR_MIN_CHANGE_5M)
+            trend_1h_th = 0.55 if "XAUT" in label else 1.0
+            trend_hit = (
+                abs(change_1h) >= trend_1h_th
+                and ((change_1h > 0 and change_15m > 0.15) or (change_1h < 0 and change_15m < -0.15))
+            )
+
+            if spike_hit or trend_hit:
+                trig_dir = ("LONG" if change_5m > 0 else "SHORT") if spike_hit else ("LONG" if change_1h > 0 else "SHORT")
                 alerts.append({
                     "label": label,
                     "inst_id": inst_id,
                     "kcex_pair": kcex_pair,
                     "price": c,
-                    "change_5m": change_5m,
+                    "change_5m": change_5m if spike_hit else change_1h,
                     "vol_5m": vol_5m,
                     "avg_vol": avg_vol,
                     "spike": spike,
-                    "direction": "LONG" if change_5m > 0 else "SHORT",
+                    "direction": trig_dir,
                 })
         except Exception as e:
             print(f"[WARN] خطا در بررسی {label}: {e}")
